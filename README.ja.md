@@ -20,6 +20,7 @@
 - GPU メモリ／使用率の監視、結果ディレクトリを開くボタン
 - ダークテーマ + ベクター SVG アイコン（外部画像アセット不要）
 - 多言語 UI：簡体字中国語 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano をヘッダーで切り替え（選択は保存されます）
+- データセットウィザード：ルートを選ぶだけで `images/train` + `images/val`（または `train` + `valid`）構成とラベルからクラス数を自動判定し、`data.yaml` を生成します
 
 ![トレーニング実行中](docs/images/training-running.png)
 

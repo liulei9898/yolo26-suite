@@ -20,6 +20,7 @@ A PyQt5 desktop workbench for **YOLO26 / Ultralytics**: visual training, model v
 - GPU memory / utilization monitor, result directory shortcut
 - Dark, icon-driven UI with vector SVG icons — no extra image assets required
 - Multilingual UI: 简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano — switch in the header, the choice is remembered
+- Dataset wizard: pick the dataset root and it detects the `images/train` + `images/val` (or `train` + `valid`) layout and class count from your labels, then writes `data.yaml` for you
 
 ![Training running](docs/images/training-running.png)
 

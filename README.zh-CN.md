@@ -20,6 +20,7 @@
 - GPU 显存 / 利用率监控，一键打开结果目录
 - 深色主题 + 矢量 SVG 线性图标，不依赖外部图片资源
 - 多语言界面：简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano，标题栏一键切换并自动记忆
+- 数据集向导：只需选择数据集根目录，自动识别 `images/train` + `images/val`（或 `train` + `valid`）结构和标签里的类别数量，一键生成 `data.yaml`
 
 ![训练进行中](docs/images/training-running.png)
 

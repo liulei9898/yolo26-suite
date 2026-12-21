@@ -31,6 +31,7 @@ from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -125,6 +126,7 @@ _ICON_SVG = {
     "link": '<path d="M10.4 13.6a3.6 3.6 0 0 0 5.1 0l2.3-2.3a3.6 3.6 0 0 0-5.1-5.1l-1 1"/><path d="M13.6 10.4a3.6 3.6 0 0 0-5.1 0l-2.3 2.3a3.6 3.6 0 0 0 5.1 5.1l1-1"/>',
     "video": '<rect x="3.2" y="6.2" width="12.4" height="11.6" rx="2.2"/><path d="M15.6 11.2l5-2.9v7.4l-5-2.9z"/>',
     "snapshot": '<circle cx="12" cy="12" r="3.4"/><path d="M4.6 8.4a2 2 0 0 1 2-2h1.9l1.2-1.9h4.6l1.2 1.9h1.9a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H6.6a2 2 0 0 1-2-2z"/>',
+    "wand": '<path d="M4.8 19.2 12.6 11.4"/><path d="M15.4 4l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z"/><path d="M8.6 4.6l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z"/>',
 }
 
 
@@ -156,6 +158,7 @@ def icon_label(name: str, color: str = MUTED, size: int = 16) -> QLabel:
 QSS = f"""
 * {{ font-family: "Microsoft YaHei UI", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Malgun Gothic", sans-serif; }}
 QMainWindow, QWidget#Root {{ background: {BG}; }}
+QDialog {{ background: {BG}; }}
 QWidget#LeftPanel {{ background: transparent; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
@@ -726,6 +729,263 @@ def dataset_summary(yaml_path: Path):
         return None, tr("info.dataset_error", error=exc)
 
 
+# ------------------------------------------------------ 数据集配置向导 ----
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".dng"}
+
+# 常见 YOLO 目录结构：(训练集相对路径, 验证集相对路径, 标签目录相对路径)
+DATASET_LAYOUTS = (
+    ("images/train", "images/val", "labels/train"),
+    ("images/train", "images/valid", "labels/train"),
+    ("train/images", "valid/images", "train/labels"),
+    ("train/images", "val/images", "train/labels"),
+    ("train", "valid", "train"),
+    ("train", "val", "train"),
+)
+
+
+def count_split_images(folder: Path) -> int:
+    folder = Path(folder)
+    if not folder.is_dir():
+        return 0
+    return sum(1 for path in folder.rglob("*") if path.suffix.lower() in IMAGE_EXTS)
+
+
+def detect_dataset_layout(root: Path):
+    """识别常见 YOLO 目录结构，返回训练 / 验证 / 标签相对路径，识别失败返回 None。"""
+    root = Path(root)
+    for train_rel, val_rel, labels_rel in DATASET_LAYOUTS:
+        if not (root / train_rel).is_dir():
+            continue
+        has_val = (root / val_rel).is_dir()
+        return {
+            "train": train_rel,
+            "val": val_rel if has_val else train_rel,
+            "labels": root / labels_rel,
+            "has_val": has_val,
+        }
+    return None
+
+
+def count_label_classes(labels_dir: Path, limit: int = 3000) -> int:
+    """扫描标签文件里的类别 id，推断类别数量（最大 id + 1）。"""
+    labels_dir = Path(labels_dir)
+    if not labels_dir.is_dir():
+        return 0
+    max_id = -1
+    for index, path in enumerate(labels_dir.rglob("*.txt")):
+        if index >= limit:
+            break
+        try:
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            parts = line.split()
+            if not parts:
+                continue
+            try:
+                max_id = max(max_id, int(float(parts[0])))
+            except ValueError:
+                continue
+    return max_id + 1
+
+
+class DatasetWizard(QDialog):
+    """可视化生成 data.yaml：选根目录、自动识别划分与类别、一键写入。"""
+
+    def __init__(self, parent=None, start_dir: str = ""):
+        super().__init__(parent)
+        bind(self, "dlg.wizard_title", "window_title")
+        self.setObjectName("Root")  # 套用深色背景
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setModal(True)
+        self.resize(700, 600)
+        self.result_path = ""
+        self._classes = 0
+        self._labels_dir = Path()
+        self._stats = None
+        self._build_ui(start_dir)
+        on_language_change(self._refresh_hint)
+
+    def _build_ui(self, start_dir: str):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 16)
+        outer.setSpacing(12)
+
+        tip = QLabel()
+        tip.setObjectName("Muted")
+        tip.setWordWrap(True)
+        bind(tip, "wizard.layout_tip")
+        outer.addWidget(tip)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        body = QVBoxLayout(card)
+        body.setContentsMargins(16, 14, 16, 16)
+        body.setSpacing(10)
+
+        self.root_edit = QLineEdit(start_dir)
+        root_btn = QPushButton()
+        root_btn.setObjectName("IconOnly")
+        root_btn.setIcon(svg_icon("folder", MUTED, 17))
+        root_btn.setFixedSize(32, 32)
+        root_btn.clicked.connect(self._pick_root)
+        body.addWidget(field_row("wizard.root", self.root_edit, root_btn, label_width=112))
+
+        self.train_edit = QLineEdit()
+        self.val_edit = QLineEdit()
+        body.addWidget(field_row("wizard.train_dir", self.train_edit, label_width=112))
+        body.addWidget(field_row("wizard.val_dir", self.val_edit, label_width=112))
+
+        self.hint_label = QLabel()
+        self.hint_label.setObjectName("StatSub")
+        self.hint_label.setWordWrap(True)
+        body.addWidget(self.hint_label)
+
+        names_caption = QLabel()
+        names_caption.setObjectName("Muted")
+        bind(names_caption, "wizard.names")
+        body.addWidget(names_caption)
+
+        self.names_edit = QPlainTextEdit()
+        self.names_edit.setObjectName("Console")
+        self.names_edit.setPlaceholderText(tr("wizard.names_ph"))
+        self.names_edit.setFixedHeight(104)
+        body.addWidget(self.names_edit)
+
+        self.out_edit = QLineEdit()
+        out_btn = QPushButton()
+        out_btn.setObjectName("IconOnly")
+        out_btn.setIcon(svg_icon("file", MUTED, 17))
+        out_btn.setFixedSize(32, 32)
+        out_btn.clicked.connect(self._pick_output)
+        body.addWidget(field_row("wizard.output", self.out_edit, out_btn, label_width=112))
+
+        outer.addWidget(card)
+        outer.addStretch(1)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(9)
+        detect_btn = QPushButton()
+        bind(detect_btn, "wizard.detect")
+        detect_btn.setObjectName("Ghost")
+        detect_btn.setMinimumHeight(34)
+        detect_btn.clicked.connect(self._detect)
+        buttons.addWidget(detect_btn)
+        buttons.addStretch(1)
+
+        cancel_btn = QPushButton()
+        bind(cancel_btn, "btn.cancel")
+        cancel_btn.setObjectName("Ghost")
+        cancel_btn.setMinimumHeight(34)
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addWidget(cancel_btn)
+
+        generate_btn = QPushButton()
+        bind(generate_btn, "wizard.generate", prefix="  ")
+        generate_btn.setObjectName("Primary")
+        generate_btn.setMinimumHeight(34)
+        generate_btn.setIcon(svg_icon("wand", "#ffffff", 16))
+        generate_btn.clicked.connect(self._generate)
+        buttons.addWidget(generate_btn)
+        outer.addLayout(buttons)
+
+        self.root_edit.editingFinished.connect(self._detect)
+        self._detect()
+
+    def _pick_root(self):
+        path = QFileDialog.getExistingDirectory(
+            self, tr("dlg.pick_root"), self.root_edit.text().strip() or str(ROOT))
+        if path:
+            self.root_edit.setText(path)
+            self.out_edit.clear()
+            self._detect()
+
+    def _pick_output(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("wizard.output"), self.out_edit.text().strip() or str(ROOT), tr("flt.dataset"))
+        if path:
+            self.out_edit.setText(path)
+
+    def _detect(self):
+        text = self.root_edit.text().strip()
+        root = Path(text) if text else None
+        found = detect_dataset_layout(root) if root and root.is_dir() else None
+        if not found:
+            self._classes = 0
+            self._labels_dir = Path()
+            self._stats = None
+            self.train_edit.clear()
+            self.val_edit.clear()
+            self._refresh_hint()
+            return
+        self.train_edit.setText(found["train"])
+        self.val_edit.setText(found["val"])
+        self._labels_dir = found["labels"]
+        self._classes = count_label_classes(found["labels"])
+        train_n = count_split_images(root / found["train"])
+        val_n = count_split_images(root / found["val"]) if found["has_val"] else train_n
+        self._stats = (train_n, val_n, found["has_val"])
+        self._refresh_hint()
+        if not self.out_edit.text().strip():
+            self.out_edit.setText(str(root / "data.yaml"))
+
+    def _refresh_hint(self):
+        """按当前语言重绘识别结果提示（切换语言时也会调用）。"""
+        if self._stats is None:
+            self.hint_label.setText(tr("wizard.hint_none"))
+            self.hint_label.setStyleSheet(f"color:{WARN};")
+            return
+        train_n, val_n, has_val = self._stats
+        hint = tr("wizard.hint", train=train_n, val=val_n, classes=self._classes)
+        if not has_val:
+            hint += " · " + tr("wizard.no_val")
+        self.hint_label.setText(hint)
+        self.hint_label.setStyleSheet(f"color:{MUTED};")
+
+    def _generate(self):
+        text = self.root_edit.text().strip()
+        root = Path(text) if text else None
+        if root is None or not root.is_dir():
+            QMessageBox.warning(self, tr("dlg.wizard_title"), tr("wizard.need_root"))
+            return
+        train_rel = (self.train_edit.text().strip() or "images/train").replace("\\", "/")
+        val_rel = (self.val_edit.text().strip() or train_rel).replace("\\", "/")
+        names = [line.strip() for line in self.names_edit.toPlainText().splitlines() if line.strip()]
+        if not names:
+            classes = self._classes or count_label_classes(self._labels_dir or root / "labels")
+            if classes <= 0:
+                QMessageBox.warning(self, tr("dlg.wizard_title"), tr("wizard.need_names"))
+                return
+            names = [f"class_{index}" for index in range(classes)]
+        out = Path(self.out_edit.text().strip() or str(root / "data.yaml"))
+        if out.exists():
+            answer = QMessageBox.question(
+                self, tr("wizard.overwrite_title"), tr("wizard.overwrite_body", path=out),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        try:
+            import yaml
+
+            config = {
+                "path": root.resolve().as_posix(),
+                "train": train_rel,
+                "val": val_rel,
+                "names": {index: name for index, name in enumerate(names)},
+            }
+            out.parent.mkdir(parents=True, exist_ok=True)
+            header = "# Generated by YOLO26 Suite dataset wizard\n"
+            out.write_text(header + yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
+                           encoding="utf-8")
+        except Exception as exc:
+            QMessageBox.critical(self, tr("dlg.wizard_title"), tr("wizard.error", error=exc))
+            return
+        self.result_path = str(out)
+        self.accept()
+
+
 # ------------------------------------------------------------ 主界面 ----
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -842,7 +1102,13 @@ class MainWindow(QMainWindow):
         browse_dataset.setFixedSize(32, 32)
         bind(browse_dataset, "tip.browse_dataset", "tooltip")
         browse_dataset.clicked.connect(self._pick_dataset)
-        body.addWidget(field_row("field.dataset", self.dataset_edit, browse_dataset))
+        make_dataset = QPushButton()
+        make_dataset.setObjectName("IconOnly")
+        make_dataset.setIcon(svg_icon("wand", MUTED, 17))
+        make_dataset.setFixedSize(32, 32)
+        bind(make_dataset, "tip.make_dataset", "tooltip")
+        make_dataset.clicked.connect(self._open_dataset_wizard)
+        body.addWidget(field_row("field.dataset", self.dataset_edit, browse_dataset, make_dataset))
 
         self.dataset_info = QLabel(tr("info.no_dataset"))
         self.dataset_info.setObjectName("StatSub")
@@ -1168,6 +1434,19 @@ class MainWindow(QMainWindow):
             return
         self.dataset_edit.setText(path)
         self._refresh_dataset_info()
+
+    def _open_dataset_wizard(self):
+        """打开数据集向导，生成的数据集配置会直接填到当前选择框。"""
+        current = self.dataset_edit.text().strip()
+        start = str(Path(current).parent) if current and Path(current).parent.is_dir() else str(ROOT)
+        dialog = DatasetWizard(self, start)
+        if dialog.exec_() != QDialog.Accepted or not dialog.result_path:
+            return
+        self.dataset_edit.setText(dialog.result_path)
+        self._refresh_dataset_info()
+        message = tr("wizard.done", path=dialog.result_path)
+        self._append_log(message, "INFO")
+        self.statusBar().showMessage(message, 10000)
 
     def _refresh_dataset_info(self):
         path = self.dataset_edit.text().strip()

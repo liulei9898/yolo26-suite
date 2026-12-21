@@ -1413,6 +1413,226 @@ STRINGS_MORE = {
     },
 }
 
+# 数据集配置向导文案（9 种语言）
+STRINGS_WIZARD = {
+    "zh": {
+        "dlg.wizard_title": "数据集配置向导",
+        "wizard.layout_tip": "支持常见结构：images/train + images/val、train + valid、train/images + valid/images",
+        "wizard.root": "数据集根目录",
+        "wizard.train_dir": "训练图片目录",
+        "wizard.val_dir": "验证图片目录",
+        "wizard.names": "类别名称",
+        "wizard.names_ph": "每行一个类别名，例如 person、car；留空则自动生成 class_0、class_1 …",
+        "wizard.output": "保存位置",
+        "wizard.detect": "重新检测",
+        "wizard.generate": "生成并写入",
+        "btn.cancel": "取消",
+        "wizard.hint": "已识别：训练 {train} 张 · 验证 {val} 张 · 类别 {classes}",
+        "wizard.hint_none": "未识别到图片，请确认选择的是数据集根目录",
+        "wizard.no_val": "未找到验证集，将复用训练集",
+        "wizard.need_root": "请先选择数据集根目录。",
+        "wizard.need_names": "未从标签中推断出类别，请填写类别名称。",
+        "wizard.overwrite_title": "文件已存在",
+        "wizard.overwrite_body": "{path} 已存在，是否覆盖？",
+        "wizard.done": "已生成数据集配置：{path}",
+        "wizard.error": "生成失败：{error}",
+        "tip.make_dataset": "可视化配置 data.yaml",
+        "dlg.pick_root": "选择数据集根目录",
+    },
+    "en": {
+        "dlg.wizard_title": "Dataset Setup Wizard",
+        "wizard.layout_tip": "Common layouts: images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "Dataset root",
+        "wizard.train_dir": "Train dir",
+        "wizard.val_dir": "Val dir",
+        "wizard.names": "Class names",
+        "wizard.names_ph": "One class name per line, e.g. person, car. Leave empty to auto-generate class_0, class_1 …",
+        "wizard.output": "Save to",
+        "wizard.detect": "Re-detect",
+        "wizard.generate": "Generate",
+        "btn.cancel": "Cancel",
+        "wizard.hint": "Found: {train} train · {val} val · {classes} classes",
+        "wizard.hint_none": "No images found — make sure the dataset root is selected",
+        "wizard.no_val": "No val split found, the train split will be reused",
+        "wizard.need_root": "Please choose the dataset root first.",
+        "wizard.need_names": "Could not infer classes from the labels, please enter class names.",
+        "wizard.overwrite_title": "File Exists",
+        "wizard.overwrite_body": "{path} already exists. Overwrite it?",
+        "wizard.done": "Dataset config written: {path}",
+        "wizard.error": "Failed to write: {error}",
+        "tip.make_dataset": "Set up data.yaml visually",
+        "dlg.pick_root": "Select dataset root",
+    },
+    "ja": {
+        "dlg.wizard_title": "データセット設定ウィザード",
+        "wizard.layout_tip": "対応構成：images/train + images/val、train + valid、train/images + valid/images",
+        "wizard.root": "データセットのルート",
+        "wizard.train_dir": "学習画像",
+        "wizard.val_dir": "検証画像",
+        "wizard.names": "クラス名",
+        "wizard.names_ph": "1 行に 1 クラス名（例：person、car）。空欄なら class_0、class_1 … を自動生成",
+        "wizard.output": "保存先",
+        "wizard.detect": "再検出",
+        "wizard.generate": "生成して保存",
+        "btn.cancel": "キャンセル",
+        "wizard.hint": "検出結果：学習 {train} 枚 · 検証 {val} 枚 · クラス {classes}",
+        "wizard.hint_none": "画像が見つかりません。データセットのルートを確認してください",
+        "wizard.no_val": "検証セットが見つかりません。学習セットを代用します",
+        "wizard.need_root": "先にデータセットのルートを選択してください。",
+        "wizard.need_names": "ラベルからクラスを推定できません。クラス名を入力してください。",
+        "wizard.overwrite_title": "ファイルが存在します",
+        "wizard.overwrite_body": "{path} は既に存在します。上書きしますか？",
+        "wizard.done": "データセット設定を生成しました：{path}",
+        "wizard.error": "生成に失敗：{error}",
+        "tip.make_dataset": "data.yaml を画面で設定",
+        "dlg.pick_root": "データセットのルートを選択",
+    },
+    "ko": {
+        "dlg.wizard_title": "데이터셋 설정 마법사",
+        "wizard.layout_tip": "지원 구조: images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "데이터셋 루트",
+        "wizard.train_dir": "학습 이미지",
+        "wizard.val_dir": "검증 이미지",
+        "wizard.names": "클래스 이름",
+        "wizard.names_ph": "한 줄에 클래스 이름 하나(예: person, car). 비워 두면 class_0, class_1 … 자동 생성",
+        "wizard.output": "저장 위치",
+        "wizard.detect": "다시 감지",
+        "wizard.generate": "생성 후 저장",
+        "btn.cancel": "취소",
+        "wizard.hint": "감지 결과: 학습 {train}장 · 검증 {val}장 · 클래스 {classes}",
+        "wizard.hint_none": "이미지를 찾지 못했습니다. 데이터셋 루트를 확인하세요",
+        "wizard.no_val": "검증 세트가 없어 학습 세트를 사용합니다",
+        "wizard.need_root": "먼저 데이터셋 루트를 선택하세요.",
+        "wizard.need_names": "라벨에서 클래스를 추론하지 못했습니다. 클래스 이름을 입력하세요.",
+        "wizard.overwrite_title": "파일이 이미 있습니다",
+        "wizard.overwrite_body": "{path} 파일이 이미 있습니다. 덮어쓸까요?",
+        "wizard.done": "데이터셋 설정을 생성했습니다: {path}",
+        "wizard.error": "생성 실패: {error}",
+        "tip.make_dataset": "data.yaml 을 화면에서 설정",
+        "dlg.pick_root": "데이터셋 루트 선택",
+    },
+    "ru": {
+        "dlg.wizard_title": "Мастер настройки датасета",
+        "wizard.layout_tip": "Поддерживаются схемы: images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "Корень датасета",
+        "wizard.train_dir": "Папка train",
+        "wizard.val_dir": "Папка val",
+        "wizard.names": "Имена классов",
+        "wizard.names_ph": "По одному имени класса в строке (например, person, car). Пусто — будут созданы class_0, class_1 …",
+        "wizard.output": "Куда сохранить",
+        "wizard.detect": "Определить снова",
+        "wizard.generate": "Создать файл",
+        "btn.cancel": "Отмена",
+        "wizard.hint": "Найдено: train {train} · val {val} · классов {classes}",
+        "wizard.hint_none": "Изображения не найдены. Проверьте корень датасета",
+        "wizard.no_val": "Набор val не найден, будет использован train",
+        "wizard.need_root": "Сначала выберите корень датасета.",
+        "wizard.need_names": "Не удалось определить классы по разметке. Введите имена классов.",
+        "wizard.overwrite_title": "Файл уже существует",
+        "wizard.overwrite_body": "{path} уже существует. Перезаписать?",
+        "wizard.done": "Конфигурация датасета создана: {path}",
+        "wizard.error": "Не удалось создать файл: {error}",
+        "tip.make_dataset": "Настроить data.yaml в окне",
+        "dlg.pick_root": "Выбор корня датасета",
+    },
+    "es": {
+        "dlg.wizard_title": "Asistente de dataset",
+        "wizard.layout_tip": "Estructuras admitidas: images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "Raíz del dataset",
+        "wizard.train_dir": "Dir. train",
+        "wizard.val_dir": "Dir. val",
+        "wizard.names": "Nombres de clase",
+        "wizard.names_ph": "Un nombre de clase por línea (p. ej. person, car). Si lo dejas vacío se generan class_0, class_1 …",
+        "wizard.output": "Guardar en",
+        "wizard.detect": "Detectar otra vez",
+        "wizard.generate": "Generar",
+        "btn.cancel": "Cancelar",
+        "wizard.hint": "Detectado: train {train} · val {val} · clases {classes}",
+        "wizard.hint_none": "No se encontraron imágenes; revisa la raíz del dataset",
+        "wizard.no_val": "No hay split val, se usará el de train",
+        "wizard.need_root": "Elige primero la raíz del dataset.",
+        "wizard.need_names": "No se pudieron inferir las clases; escribe los nombres.",
+        "wizard.overwrite_title": "El archivo ya existe",
+        "wizard.overwrite_body": "{path} ya existe. ¿Sobrescribir?",
+        "wizard.done": "Configuración del dataset creada: {path}",
+        "wizard.error": "No se pudo crear: {error}",
+        "tip.make_dataset": "Configurar data.yaml de forma visual",
+        "dlg.pick_root": "Seleccionar la raíz del dataset",
+    },
+    "fr": {
+        "dlg.wizard_title": "Assistant de jeu de données",
+        "wizard.layout_tip": "Structures prises en charge : images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "Racine du jeu de données",
+        "wizard.train_dir": "Dossier train",
+        "wizard.val_dir": "Dossier val",
+        "wizard.names": "Noms des classes",
+        "wizard.names_ph": "Un nom de classe par ligne (ex. person, car). Laisser vide pour générer class_0, class_1 …",
+        "wizard.output": "Enregistrer sous",
+        "wizard.detect": "Détecter à nouveau",
+        "wizard.generate": "Générer",
+        "btn.cancel": "Annuler",
+        "wizard.hint": "Détecté : train {train} · val {val} · classes {classes}",
+        "wizard.hint_none": "Aucune image trouvée ; vérifiez la racine du jeu de données",
+        "wizard.no_val": "Pas de split val, celui d'entraînement sera réutilisé",
+        "wizard.need_root": "Choisissez d'abord la racine du jeu de données.",
+        "wizard.need_names": "Impossible de déduire les classes ; saisissez les noms.",
+        "wizard.overwrite_title": "Le fichier existe déjà",
+        "wizard.overwrite_body": "{path} existe déjà. L'écraser ?",
+        "wizard.done": "Configuration du jeu de données créée : {path}",
+        "wizard.error": "Échec de la création : {error}",
+        "tip.make_dataset": "Configurer data.yaml visuellement",
+        "dlg.pick_root": "Sélectionner la racine du jeu de données",
+    },
+    "de": {
+        "dlg.wizard_title": "Datensatz-Assistent",
+        "wizard.layout_tip": "Unterstützt: images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "Datensatz-Wurzel",
+        "wizard.train_dir": "Train-Ordner",
+        "wizard.val_dir": "Val-Ordner",
+        "wizard.names": "Klassennamen",
+        "wizard.names_ph": "Ein Klassenname pro Zeile (z. B. person, car). Leer lassen erzeugt class_0, class_1 …",
+        "wizard.output": "Speichern unter",
+        "wizard.detect": "Neu erkennen",
+        "wizard.generate": "Erzeugen",
+        "btn.cancel": "Abbrechen",
+        "wizard.hint": "Erkannt: Train {train} · Val {val} · Klassen {classes}",
+        "wizard.hint_none": "Keine Bilder gefunden — bitte die Datensatz-Wurzel prüfen",
+        "wizard.no_val": "Kein Val-Split gefunden, Train wird verwendet",
+        "wizard.need_root": "Bitte zuerst die Datensatz-Wurzel wählen.",
+        "wizard.need_names": "Klassen konnten nicht abgeleitet werden. Bitte Namen eingeben.",
+        "wizard.overwrite_title": "Datei existiert bereits",
+        "wizard.overwrite_body": "{path} existiert bereits. Überschreiben?",
+        "wizard.done": "Datensatzkonfiguration erstellt: {path}",
+        "wizard.error": "Erstellen fehlgeschlagen: {error}",
+        "tip.make_dataset": "data.yaml visuell einrichten",
+        "dlg.pick_root": "Datensatz-Wurzel wählen",
+    },
+    "it": {
+        "dlg.wizard_title": "Procedura guidata dataset",
+        "wizard.layout_tip": "Strutture supportate: images/train + images/val, train + valid, train/images + valid/images",
+        "wizard.root": "Radice del dataset",
+        "wizard.train_dir": "Cartella train",
+        "wizard.val_dir": "Cartella val",
+        "wizard.names": "Nomi delle classi",
+        "wizard.names_ph": "Un nome di classe per riga (es. person, car). Se vuoto vengono generati class_0, class_1 …",
+        "wizard.output": "Salva in",
+        "wizard.detect": "Rileva di nuovo",
+        "wizard.generate": "Genera",
+        "btn.cancel": "Annulla",
+        "wizard.hint": "Rilevato: train {train} · val {val} · classi {classes}",
+        "wizard.hint_none": "Nessuna immagine trovata: controlla la radice del dataset",
+        "wizard.no_val": "Nessuno split val, verrà usato quello di train",
+        "wizard.need_root": "Seleziona prima la radice del dataset.",
+        "wizard.need_names": "Impossibile dedurre le classi; inserisci i nomi.",
+        "wizard.overwrite_title": "Il file esiste già",
+        "wizard.overwrite_body": "{path} esiste già. Sovrascrivere?",
+        "wizard.done": "Configurazione del dataset creata: {path}",
+        "wizard.error": "Creazione non riuscita: {error}",
+        "tip.make_dataset": "Configura data.yaml in modo visuale",
+        "dlg.pick_root": "Seleziona la radice del dataset",
+    },
+}
+
 _current = DEFAULT_LANGUAGE
 _listeners = []
 _bindings = []
@@ -1427,9 +1647,10 @@ def _lookup(key: str) -> str:
     text = entry.get(_current)
     if text:
         return text
-    text = (STRINGS_MORE.get(_current) or {}).get(key)
-    if text:
-        return text
+    for table in (STRINGS_MORE, STRINGS_WIZARD):
+        text = (table.get(_current) or {}).get(key)
+        if text:
+            return text
     return entry.get(DEFAULT_LANGUAGE) or key
 
 
@@ -1450,7 +1671,8 @@ def is_translation_of(text: str, key: str) -> bool:
         return False
     if text in (STRINGS.get(key) or {}).values():
         return True
-    return any(text == (table.get(key) or "") for table in STRINGS_MORE.values())
+    return any(text == (table.get(code) or {}).get(key)
+               for table in (STRINGS_MORE, STRINGS_WIZARD) for code in table)
 
 
 def _apply(widget, key, kind, prefix, fmt):
@@ -1487,11 +1709,15 @@ def retranslate():
             continue
         alive.append((widget, key, kind, prefix, fmt))
     _bindings[:] = alive
+    alive_callbacks = []
     for callback in list(_listeners):
         try:
             callback()
         except RuntimeError:
+            # 对话框等控件已销毁
             continue
+        alive_callbacks.append(callback)
+    _listeners[:] = alive_callbacks
 
 
 def settings_path() -> Path:
