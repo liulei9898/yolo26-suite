@@ -70,7 +70,11 @@ from i18n import (
     tr,
 )
 
-ROOT = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    # PyInstaller 打包后，weights / runs / datasets 放在 exe 同级目录
+    ROOT = Path(sys.executable).resolve().parent
+else:
+    ROOT = Path(__file__).resolve().parent
 
 # 官方 YOLO26 权重：启动时从官方发布列表动态获取，未下载的会以暗色列在模型下拉框中，点击即下载到 weights/
 OFFICIAL_REPO = "ultralytics/assets"

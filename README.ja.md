@@ -4,6 +4,10 @@
 
 **YOLO26 / Ultralytics** のための PyQt5 デスクトップワークベンチです。可視化トレーニング、モデル検証、リアルタイム推論を 1 つのアプリに統合し、Windows + NVIDIA GPU と産業向け映像監視のワークフローを想定しています。
 
+## ダウンロード
+
+[**Windows ポータブル版（CPU ビルド）**](https://github.com/liulei9898/yolo26-suite/releases/latest) —— 解凍して `YOLO26-Suite.exe` を実行するだけで、Python のインストールは不要です（約 267 MB）。CUDA は含まれないため、UI・重みのダウンロード・データセットウィザード・検証は利用できますが、学習とリアルタイム推論は CPU 実行となり遅くなります。GPU でフル速度を出す場合は、下記のソース + conda 手順をご利用ください。
+
 ![トレーニングコンソール](docs/images/training-console.ja.png)
 
 ## 主な機能

@@ -4,6 +4,10 @@
 
 A PyQt5 desktop workbench for **YOLO26 / Ultralytics**: visual training, model verification and real-time inference in one place. Built for Windows + NVIDIA GPU, designed for industrial video-surveillance style workflows.
 
+## Download
+
+[**Windows portable build (CPU)**](https://github.com/liulei9898/yolo26-suite/releases/latest) — unzip and run `YOLO26-Suite.exe`, no Python required (~267 MB). It ships without CUDA: the UI, weight downloads, dataset wizard and verification all work, but training and live inference run on CPU and are slow. For full GPU speed use the source + conda setup below.
+
 ![Training console](docs/images/training-console.png)
 
 ## Features
