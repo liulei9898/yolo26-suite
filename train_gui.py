@@ -68,8 +68,26 @@ from i18n import (
 
 ROOT = Path(__file__).resolve().parent
 
-# 官方 YOLO26 检测权重：未下载的会以暗色列在模型下拉框中，点击即下载到 weights/
+# 官方 YOLO26 权重：启动时从官方发布列表动态获取，未下载的会以暗色列在模型下拉框中，点击即下载到 weights/
+OFFICIAL_REPO = "ultralytics/assets"
+OFFICIAL_RELEASE = "v8.4.0"
+# 网络不可用时的兜底列表
 WEIGHT_CATALOG = ("yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt")
+# 只保留 Ultralytics 支持训练的标准任务族：检测、分割、姿态、旋转框、分类
+WEIGHT_PATTERN = re.compile(r"^yolo26([nsmlx])(?:-(seg|pose|obb|cls))?\.pt$")
+_TASK_ORDER = {"": 0, "seg": 1, "pose": 2, "obb": 3, "cls": 4}
+_SIZE_ORDER = {key: index for index, key in enumerate("nsmlx")}
+
+
+def sort_weight_names(names):
+    """按任务族（检测 → 分割 → 姿态 → 旋转框 → 分类）、再按模型尺寸排序。"""
+    def key(name):
+        match = WEIGHT_PATTERN.match(name)
+        if not match:
+            return (9, 9, name)
+        size, task = match.group(1), match.group(2) or ""
+        return (_TASK_ORDER.get(task, 9), _SIZE_ORDER.get(size, 9), name)
+    return sorted(names, key=key)
 
 # RTSP 走 TCP 传输，减少丢包导致的花屏 / 断流
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
@@ -594,7 +612,24 @@ class TrainWorker(QThread):
             LOGGER.removeHandler(bridge)
 
 
-# ------------------------------------------------------------ 权重下载 ----
+# ------------------------------------------------------------ 权重目录 ----
+class WeightCatalogWorker(QThread):
+    """从官方发布列表读取可用的 YOLO26 权重名，失败时返回空列表由调用方兜底。"""
+
+    sig_ready = pyqtSignal(list)
+
+    def run(self):
+        names = []
+        try:
+            from ultralytics.utils.downloads import get_github_assets
+
+            _, assets = get_github_assets(OFFICIAL_REPO, OFFICIAL_RELEASE)
+            names = [name for name in assets if WEIGHT_PATTERN.match(name)]
+        except Exception:
+            names = []
+        self.sig_ready.emit(sort_weight_names(names))
+
+
 class WeightDownloadWorker(QThread):
     """把官方权重下载到本地 weights 目录，避免阻塞界面。"""
 
@@ -702,6 +737,8 @@ class MainWindow(QMainWindow):
 
         self.worker = None
         self._download_worker = None
+        self._catalog_worker = None
+        self._official_weights = list(WEIGHT_CATALOG)
         self.verify_window = None
         self.history = {
             "box_loss": [], "cls_loss": [], "dfl_loss": [],
@@ -715,8 +752,14 @@ class MainWindow(QMainWindow):
         self._apply_state("idle")
         on_language_change(self._retranslate)
 
+        # 后台拉取官方权重列表，成功后刷新模型下拉框
+        self._catalog_worker = WeightCatalogWorker(self)
+        self._catalog_worker.sig_ready.connect(self._on_catalog_ready)
+        self._catalog_worker.start()
+
     def _retranslate(self):
-        """语言切换后刷新非绑定文字：状态标签、数据集摘要、空闲状态栏。"""
+        """语言切换后刷新非绑定文字：模型列表、状态标签、数据集摘要、空闲状态栏。"""
+        self._fill_models()
         self._apply_state(self._state)
         self._refresh_dataset_info()
         if is_translation_of(self.statusBar().currentMessage(), "status.ready"):
@@ -809,6 +852,8 @@ class MainWindow(QMainWindow):
         self.model_combo = QComboBox()
         self._remote_models = {}
         self._fill_models()
+        # 下拉列表比输入框宽一些，避免 “yolo26n-seg.pt · 未下载” 被省略
+        self.model_combo.view().setMinimumWidth(280)
         self.model_combo.activated[int].connect(self._on_model_activated)
         browse_model = QPushButton()
         browse_model.setObjectName("IconOnly")
@@ -1026,33 +1071,55 @@ class MainWindow(QMainWindow):
         return panel
 
     # -------------------------------------------------------- 交互逻辑 ----
-    def _fill_models(self):
-        """列出本地权重；官方目录中未下载的权重以暗色显示，点击即下载。"""
+    def _fill_models(self, keep_selection: bool = True):
+        """先按官方权重列表逐项排列，本地已有的显示大小，未下载的暗色显示、点击即下载。"""
+        current = ""
+        if keep_selection and self.model_combo.count():
+            index = self.model_combo.currentIndex()
+            current = self._remote_models.get(index) or str(self.model_combo.itemData(index) or "")
         self.model_combo.blockSignals(True)
         self.model_combo.clear()
         self._remote_models = {}
-        weights = sorted((ROOT / "weights").glob("*.pt"))
-        for path in weights:
-            size_mb = path.stat().st_size / 1024 / 1024
-            self.model_combo.addItem(f"{path.name}  ·  {size_mb:.0f} MB", str(path))
-        local_names = {path.name for path in weights}
-        for name in WEIGHT_CATALOG:
-            if name in local_names:
+
+        local = {path.name: path for path in (ROOT / "weights").glob("*.pt")}
+        for name in self._official_weights:
+            path = local.pop(name, None)
+            if path is not None:
+                size_mb = path.stat().st_size / 1024 / 1024
+                self.model_combo.addItem(f"{name}  ·  {size_mb:.0f} MB", str(path))
                 continue
             self.model_combo.addItem(tr("model.remote_item", name=name), "")
             index = self.model_combo.count() - 1
             self._remote_models[index] = name
             self.model_combo.setItemData(index, QColor(DIM), Qt.ForegroundRole)
             self.model_combo.setItemData(index, tr("model.remote_tip"), Qt.ToolTipRole)
-        # 默认选中 yolo26n 检测权重，避免默认落在 pose / 自定义权重上
-        default_index = 0
-        for idx in range(self.model_combo.count()):
-            data = self.model_combo.itemData(idx)
-            if data and Path(str(data)).name == "yolo26n.pt":
-                default_index = idx
-                break
-        self.model_combo.setCurrentIndex(default_index)
+        # 官方列表之外的本地权重（自定义 / 其它版本）排在最后
+        for path in sorted(local.values()):
+            size_mb = path.stat().st_size / 1024 / 1024
+            self.model_combo.addItem(f"{path.name}  ·  {size_mb:.0f} MB", str(path))
+
+        target = -1
+        if current:
+            for idx in range(self.model_combo.count()):
+                data = self.model_combo.itemData(idx)
+                if self._remote_models.get(idx) == current or (data and str(data) == current):
+                    target = idx
+                    break
+        if target < 0:
+            # 默认选中 yolo26n 检测权重，避免默认落在 pose / 自定义权重上
+            for idx in range(self.model_combo.count()):
+                data = self.model_combo.itemData(idx)
+                if data and Path(str(data)).name == "yolo26n.pt":
+                    target = idx
+                    break
+        self.model_combo.setCurrentIndex(max(target, 0))
         self.model_combo.blockSignals(False)
+
+    def _on_catalog_ready(self, names: list):
+        if not names:
+            return
+        self._official_weights = names
+        self._fill_models()
 
     def _on_model_activated(self, index: int):
         """下拉框点选未下载权重时，触发下载。"""
@@ -1361,6 +1428,8 @@ class MainWindow(QMainWindow):
             self.worker.wait(8000)
         if self._download_worker is not None and self._download_worker.isRunning():
             self._download_worker.wait(5000)
+        if self._catalog_worker is not None and self._catalog_worker.isRunning():
+            self._catalog_worker.wait(3000)
         if self.verify_window is not None:
             self.verify_window.close()
         event.accept()
