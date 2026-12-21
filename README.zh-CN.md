@@ -19,7 +19,7 @@
 - 实时日志控制台，完整保留 Ultralytics 原始输出（警告黄色、错误红色）
 - GPU 显存 / 利用率监控，一键打开结果目录
 - 深色主题 + 矢量 SVG 线性图标，不依赖外部图片资源
-- 多语言界面：简体中文 / English / 日本語 / 한국어，标题栏一键切换并自动记忆
+- 多语言界面：简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano，标题栏一键切换并自动记忆
 
 ![训练进行中](docs/images/training-running.png)
 
@@ -117,7 +117,7 @@ python main.py --model weights/yolo26s.pt --conf 0.4 --device 0
 .
 ├── main.py                 # 命令行推理（摄像头 / 视频 / RTSP）
 ├── train_gui.py            # YOLO26 Suite 桌面工作台（训练 + 验证）
-├── i18n.py                 # 界面多语言文案（简体中文 / English / 日本語 / 한국어）
+├── i18n.py                 # 界面多语言文案（9 种语言）
 ├── weights/                # 本地模型权重（不入库）
 ├── runs/                   # 训练与验证输出（不入库）
 ├── ultralytics/            # 内置 Ultralytics 8.4.251 源码（支持 YOLO26）

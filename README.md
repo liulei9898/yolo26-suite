@@ -19,7 +19,7 @@ A PyQt5 desktop workbench for **YOLO26 / Ultralytics**: visual training, model v
 - Real-time log console with the raw Ultralytics output (warnings in amber, errors in red)
 - GPU memory / utilization monitor, result directory shortcut
 - Dark, icon-driven UI with vector SVG icons — no extra image assets required
-- Multilingual UI: 简体中文 / English / 日本語 / 한국어 — switch in the header, the choice is remembered
+- Multilingual UI: 简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano — switch in the header, the choice is remembered
 
 ![Training running](docs/images/training-running.png)
 
@@ -117,7 +117,7 @@ Hotkeys in the preview window: `q`/`ESC` quit, `s` snapshot, `p` pause / resume.
 .
 ├── main.py                 # command-line inference (camera / video / RTSP)
 ├── train_gui.py            # YOLO26 Suite desktop workbench (training + verification)
-├── i18n.py                 # UI translations (zh-CN / en / ja / ko)
+├── i18n.py                 # UI translations (9 languages)
 ├── weights/                # local model weights (git-ignored)
 ├── runs/                   # training & verification outputs (git-ignored)
 ├── ultralytics/            # bundled Ultralytics 8.4.251 source (YOLO26 support)

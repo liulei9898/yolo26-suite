@@ -419,7 +419,7 @@ def make_card(title_key: str, icon_name: str):
     return card, body
 
 
-def field_row(text_key: str, *widgets, label_width: int = 80):
+def field_row(text_key: str, *widgets, label_width: int = 92):
     row = QWidget()
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -439,7 +439,7 @@ class LanguageSelector(QComboBox):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(112)
+        self.setFixedWidth(118)
         for code, name in LANGUAGES:
             self.addItem(name, code)
         bind(self, "lang.tooltip", "tooltip")
