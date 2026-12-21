@@ -1,0 +1,1838 @@
+"""YOLO26 Suite —— 可视化训练与验证工作台
+
+运行环境：conda 环境 yolov26
+启动方式：
+    python train_gui.py
+
+功能：
+    - 数据集 / 预训练模型 / 输出目录可视化选择
+    - 常用训练超参数配置（epochs、imgsz、batch、device、optimizer、lr0、patience 等）
+    - 实时损失曲线、mAP 曲线、进度条、epoch 统计卡
+    - 实时训练日志（含 ultralytics 原始输出）
+    - GPU 显存 / 利用率监控
+    - 一键开始 / 停止训练、打开结果目录
+"""
+
+import html
+import logging
+import os
+import re
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from PyQt5.QtCore import QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
+from PyQt5.QtSvg import QSvgRenderer
+from PyQt5.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent
+
+# RTSP 走 TCP 传输，减少丢包导致的花屏 / 断流
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+
+# ---------------------------------------------------------------- 配色 ----
+BG = "#0c1017"
+CARD = "#121822"
+CARD2 = "#0d131b"
+BORDER = "#1e2734"
+TEXT = "#e8eef8"
+MUTED = "#8692a6"
+DIM = "#6d788a"
+ACCENT = "#2f6df6"
+CYAN = "#22d3ee"
+OK = "#22c55e"
+WARN = "#f59e0b"
+DANGER = "#ef4444"
+
+# ------------------------------------------------------------ 线性图标 ----
+_ICON_SVG = {
+    "logo": '<path d="M12 2.6 20.4 7.4v9.2L12 21.4 3.6 16.6V7.4z"/><circle cx="12" cy="12" r="3.1"/>',
+    "play": '<path d="M8 5.4v13.2l11-6.6z"/>',
+    "stop": '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2"/>',
+    "folder": '<path d="M3.5 7.6a2 2 0 0 1 2-2h4.1l1.9 2h7.1a2 2 0 0 1 2 2v7.4a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2z"/>',
+    "chart": '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M7.5 15.2l3.6-4.6 3 2.4 4.4-6"/>',
+    "terminal": '<rect x="3.2" y="4.6" width="17.6" height="14.8" rx="2.4"/><path d="M7 10l2.4 2.2L7 14.4"/><path d="M12.4 14.6h4.2"/>',
+    "chip": '<rect x="7.2" y="7.2" width="9.6" height="9.6" rx="2"/><path d="M10 3.4v3M14 3.4v3M10 17.6v3M14 17.6v3M3.4 10h3M3.4 14h3M17.6 10h3M17.6 14h3"/>',
+    "refresh": '<path d="M19.4 12a7.4 7.4 0 1 1-2.3-5.3"/><path d="M19.6 4.6v4.2h-4.2"/>',
+    "broom": '<path d="M6.4 17.6h6.2L11 21H6.4z"/><path d="M9.2 17.6 15.6 6.4l2.6 1.5-4.4 9.7z"/><path d="M13.6 13.6l2.6 1.5"/>',
+    "file": '<path d="M6.2 3.6h7.2l4.4 4.4v12.4H6.2z"/><path d="M13.4 3.6v4.4h4.4"/>',
+    "target": '<circle cx="12" cy="12" r="7.6"/><circle cx="12" cy="12" r="2.6"/><path d="M12 2.4v3M12 18.6v3M2.4 12h3M18.6 12h3"/>',
+    "layers": '<path d="M12 3.4 21 8.2 12 13 3 8.2z"/><path d="M3 12.6l9 4.8 9-4.8"/><path d="M3 16.6l9 4.8 9-4.8"/>',
+    "camera": '<path d="M3.4 8.8a2 2 0 0 1 2-2h2.1l1.3-2h6.4l1.3 2h2.1a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.6" r="3.2"/>',
+    "image": '<rect x="3.4" y="4.8" width="17.2" height="14.4" rx="2.2"/><circle cx="8.6" cy="9.8" r="1.6"/><path d="M4.6 17.2l4.6-4.4 3.2 3 3-2.6 4 4"/>',
+    "link": '<path d="M10.4 13.6a3.6 3.6 0 0 0 5.1 0l2.3-2.3a3.6 3.6 0 0 0-5.1-5.1l-1 1"/><path d="M13.6 10.4a3.6 3.6 0 0 0-5.1 0l-2.3 2.3a3.6 3.6 0 0 0 5.1 5.1l1-1"/>',
+    "video": '<rect x="3.2" y="6.2" width="12.4" height="11.6" rx="2.2"/><path d="M15.6 11.2l5-2.9v7.4l-5-2.9z"/>',
+    "snapshot": '<circle cx="12" cy="12" r="3.4"/><path d="M4.6 8.4a2 2 0 0 1 2-2h1.9l1.2-1.9h4.6l1.2 1.9h1.9a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H6.6a2 2 0 0 1-2-2z"/>',
+}
+
+
+def svg_icon(name: str, color: str = TEXT, size: int = 20) -> QIcon:
+    """把内置线性 SVG 渲染成指定颜色的 QIcon。"""
+    body = _ICON_SVG.get(name, _ICON_SVG["logo"])
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+        f'stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{body}</svg>'
+    )
+    renderer = QSvgRenderer(svg.encode("utf-8"))
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    renderer.render(painter, QRectF(0, 0, size, size))
+    painter.end()
+    return QIcon(pixmap)
+
+
+def icon_label(name: str, color: str = MUTED, size: int = 16) -> QLabel:
+    label = QLabel()
+    label.setPixmap(svg_icon(name, color, size).pixmap(size, size))
+    label.setFixedSize(size, size)
+    return label
+
+
+# ------------------------------------------------------------- 全局样式 ----
+QSS = f"""
+* {{ font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; }}
+QMainWindow, QWidget#Root {{ background: {BG}; }}
+QWidget#LeftPanel {{ background: transparent; }}
+QScrollArea {{ background: transparent; border: none; }}
+QScrollArea > QWidget > QWidget {{ background: transparent; }}
+
+QFrame#Card {{
+    background: {CARD};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QLabel#CardTitle {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
+QLabel#Muted {{ color: {MUTED}; font-size: 12px; }}
+QLabel#StatTitle {{ color: {MUTED}; font-size: 11px; }}
+QLabel#StatValue {{ color: #f4f8ff; font-size: 22px; font-weight: 700; }}
+QLabel#StatSub {{ color: {DIM}; font-size: 11px; }}
+QLabel#Title {{ color: #f4f8ff; font-size: 17px; font-weight: 700; }}
+QLabel#SubTitle {{ color: {MUTED}; font-size: 11px; }}
+QLabel#Chip {{
+    color: #b8c7de; background: #16202e; border: 1px solid #24303f;
+    border-radius: 11px; padding: 5px 12px; font-size: 11px;
+}}
+QLabel#Pill {{
+    border-radius: 11px; padding: 5px 14px; font-size: 11px; font-weight: 600;
+}}
+
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+    background: {CARD2}; border: 1px solid #212b39; border-radius: 8px;
+    padding: 5px 9px; color: {TEXT}; min-height: 22px;
+    selection-background-color: #2b5fd9;
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {ACCENT}; }}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: #5c6778; }}
+QComboBox::drop-down {{ width: 20px; border: none; }}
+QComboBox QAbstractItemView {{
+    background: #131a24; border: 1px solid #273140; color: {TEXT};
+    selection-background-color: #1e3a63; outline: none; padding: 4px;
+}}
+QSpinBox::up-button, QSpinBox::down-button,
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+    width: 16px; background: #172030; border: none;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{ border-top-right-radius: 7px; }}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{ border-bottom-right-radius: 7px; }}
+
+QPushButton#Primary {{
+    background: {ACCENT}; color: #ffffff; border: none; border-radius: 9px;
+    padding: 9px 14px; font-size: 13px; font-weight: 600;
+}}
+QPushButton#Primary:hover {{ background: #3f7cff; }}
+QPushButton#Primary:pressed {{ background: #2559cf; }}
+QPushButton#Primary:disabled {{ background: #1d2b45; color: #6c7a92; }}
+QPushButton#Danger {{
+    background: #d94343; color: #ffffff; border: none; border-radius: 9px;
+    padding: 9px 14px; font-size: 13px; font-weight: 600;
+}}
+QPushButton#Danger:hover {{ background: #ef5350; }}
+QPushButton#Danger:disabled {{ background: #3a2028; color: #7c5b63; }}
+QPushButton#Ghost {{
+    background: transparent; border: 1px solid #263141; color: #c3cddd;
+    border-radius: 9px; padding: 8px 12px; font-size: 12px;
+}}
+QPushButton#Ghost:hover {{ border-color: {ACCENT}; color: #ffffff; }}
+QPushButton#Ghost:disabled {{ color: #5c6778; border-color: #1c2431; }}
+QPushButton#IconOnly {{
+    background: transparent; border: 1px solid #212b39; border-radius: 8px; padding: 5px;
+}}
+QPushButton#IconOnly:hover {{ border-color: {ACCENT}; }}
+
+QCheckBox {{ color: #b9c4d6; font-size: 12px; spacing: 7px; }}
+QCheckBox::indicator {{
+    width: 15px; height: 15px; border-radius: 4px;
+    border: 1px solid #2b3648; background: {CARD2};
+}}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+
+QProgressBar {{
+    background: #101722; border: 1px solid {BORDER}; border-radius: 6px;
+    min-height: 10px; max-height: 10px; text-align: center; color: transparent;
+}}
+QProgressBar::chunk {{
+    border-radius: 5px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT}, stop:1 {CYAN});
+}}
+
+QPlainTextEdit#Console {{
+    background: #0a0f16; border: 1px solid #1b2431; border-radius: 10px;
+    color: #c8d4e6; font-family: "Consolas", "Cascadia Mono", monospace;
+    font-size: 12px; padding: 8px;
+}}
+
+QLabel#Preview {{
+    background: #05080d; border: 1px solid #1b2431; border-radius: 10px;
+    color: #5c6778; font-size: 12px;
+}}
+
+QTableWidget {{
+    background: #0a0f16; border: 1px solid #1b2431; border-radius: 10px;
+    color: #c8d4e6; font-size: 12px; gridline-color: #161f2b;
+    selection-background-color: #1e3a63; outline: none;
+}}
+QTableWidget::item {{ padding: 3px 8px; }}
+QHeaderView::section {{
+    background: #121822; color: {MUTED}; border: none;
+    border-bottom: 1px solid #1b2431; padding: 6px 8px; font-size: 11px;
+}}
+QTableCornerButton::section {{ background: #121822; border: none; }}
+
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: #2a3547; border-radius: 5px; min-height: 28px; }}
+QScrollBar::handle:vertical:hover {{ background: #3a4860; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: #2a3547; border-radius: 5px; min-width: 28px; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+
+QStatusBar {{ background: {BG}; color: {MUTED}; border-top: 1px solid #161e29; font-size: 12px; }}
+QToolTip {{ background: #131a24; color: {TEXT}; border: 1px solid #273140; padding: 5px; }}
+"""
+
+
+# ------------------------------------------------------------ 组件封装 ----
+class StatCard(QFrame):
+    """指标卡：标题 + 大号数值 + 小字说明。"""
+
+    def __init__(self, title: str, icon_name: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Card")
+        self.setMinimumHeight(88)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 13, 16, 13)
+        layout.setSpacing(4)
+
+        head = QHBoxLayout()
+        head.setSpacing(7)
+        head.addWidget(icon_label(icon_name, MUTED, 14))
+        title_label = QLabel(title)
+        title_label.setObjectName("StatTitle")
+        head.addWidget(title_label)
+        head.addStretch(1)
+        layout.addLayout(head)
+
+        self.value_label = QLabel("—")
+        self.value_label.setObjectName("StatValue")
+        layout.addWidget(self.value_label)
+
+        self.sub_label = QLabel("")
+        self.sub_label.setObjectName("StatSub")
+        layout.addWidget(self.sub_label)
+
+    def set_value(self, value: str, sub: str = ""):
+        self.value_label.setText(value)
+        if sub:
+            self.sub_label.setText(sub)
+
+
+class ChartWidget(QWidget):
+    """轻量折线图：无第三方依赖，支持多条曲线与图例。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(180)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._series = []
+
+    def configure(self, spec):
+        """spec: [(名称, 颜色)]"""
+        self._series = [{"name": n, "color": c, "values": [], "x_max": 0} for n, c in spec]
+        self.update()
+
+    def set_data(self, mapping: dict, x_max: int = 0):
+        for item in self._series:
+            item["values"] = list(mapping.get(item["name"], []))
+            item["x_max"] = x_max
+        self.update()
+
+    def clear(self):
+        for item in self._series:
+            item["values"] = []
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        plot = self.rect().adjusted(40, 12, -12, -22)
+        if plot.width() <= 10 or plot.height() <= 10:
+            return
+
+        values_all = [v for item in self._series for v in item["values"]]
+        y_max = max(values_all) if values_all else 0.0
+        y_max = max(y_max * 1.15, 0.1) if y_max > 0 else 0.1
+        x_max = max([item["x_max"] for item in self._series] + [len(values_all)]) or 1
+
+        # 网格
+        grid_pen = QPen(QColor(255, 255, 255, 16))
+        grid_pen.setWidth(1)
+        painter.setPen(grid_pen)
+        for i in range(5):
+            y = plot.top() + plot.height() * i / 4
+            painter.drawLine(plot.left(), int(y), plot.right(), int(y))
+        for i in range(5):
+            x = plot.left() + plot.width() * i / 4
+            painter.drawLine(int(x), plot.top(), int(x), plot.bottom())
+
+        # 坐标刻度
+        painter.setPen(QColor(DIM))
+        font = QFont(self.font())
+        font.setPointSize(7)
+        painter.setFont(font)
+        for i in range(5):
+            y = plot.top() + plot.height() * i / 4
+            painter.drawText(QRectF(0, y - 7, plot.left() - 6, 14),
+                             Qt.AlignRight | Qt.AlignVCenter, f"{y_max * (1 - i / 4):.2f}")
+        painter.drawText(QRectF(plot.left(), plot.bottom() + 4, 40, 14), Qt.AlignLeft, "1")
+        painter.drawText(QRectF(plot.right() - 40, plot.bottom() + 4, 40, 14),
+                         Qt.AlignRight, str(x_max))
+
+        # 曲线
+        for item in self._series:
+            vals = item["values"]
+            if len(vals) < 1:
+                continue
+            pen = QPen(QColor(item["color"]))
+            pen.setWidthF(2.0)
+            painter.setPen(pen)
+            points = []
+            for idx, vv in enumerate(vals):
+                px = plot.left() + (plot.width() * idx / max(x_max - 1, 1))
+                py = plot.bottom() - plot.height() * min(vv / y_max, 1.0)
+                points.append((px, py))
+            for (x1, y1), (x2, y2) in zip(points, points[1:]):
+                painter.drawLine(int(x1), int(y1), int(x2), int(y2))
+            painter.setBrush(QColor(item["color"]))
+            painter.setPen(Qt.NoPen)
+            painter.drawEllipse(QRectF(points[-1][0] - 2.4, points[-1][1] - 2.4, 4.8, 4.8))
+            painter.setBrush(Qt.NoBrush)
+
+        if not values_all:
+            painter.setPen(QColor(DIM))
+            font.setPointSize(9)
+            painter.setFont(font)
+            painter.drawText(plot, Qt.AlignCenter, "等待训练数据…")
+
+        # 图例
+        legend_x = plot.left() + 6
+        font.setPointSize(8)
+        painter.setFont(font)
+        for item in self._series:
+            painter.setPen(QColor(item["color"]))
+            painter.setBrush(QColor(item["color"]))
+            painter.drawEllipse(QRectF(legend_x, plot.top() + 1, 6, 6))
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QColor(MUTED))
+            painter.drawText(QRectF(legend_x + 10, plot.top() - 5, 90, 16), Qt.AlignLeft | Qt.AlignVCenter, item["name"])
+            legend_x += 16 + painter.fontMetrics().width(item["name"])
+
+
+def make_card(title: str, icon_name: str):
+    """创建带标题的卡片，返回 (卡片, 内容布局)。"""
+    card = QFrame()
+    card.setObjectName("Card")
+    outer = QVBoxLayout(card)
+    outer.setContentsMargins(16, 14, 16, 16)
+    outer.setSpacing(12)
+
+    head = QHBoxLayout()
+    head.setSpacing(8)
+    head.addWidget(icon_label(icon_name, ACCENT, 15))
+    title_label = QLabel(title)
+    title_label.setObjectName("CardTitle")
+    head.addWidget(title_label)
+    head.addStretch(1)
+    outer.addLayout(head)
+
+    body = QVBoxLayout()
+    body.setSpacing(9)
+    outer.addLayout(body)
+    return card, body
+
+
+def field_row(text: str, *widgets, label_width: int = 62):
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(8)
+    label = QLabel(text)
+    label.setObjectName("Muted")
+    label.setFixedWidth(label_width)
+    layout.addWidget(label)
+    for widget in widgets:
+        layout.addWidget(widget, 1)
+    return row
+
+
+# ------------------------------------------------------- 日志 -> Qt 桥接 ----
+class _LogBridge(logging.Handler):
+    """把 ultralytics LOGGER 的日志转发到界面。"""
+
+    def __init__(self, emitter):
+        super().__init__()
+        self._emitter = emitter
+        self._ansi = re.compile(r"\x1b\[[0-9;]*m")
+
+    def emit(self, record):
+        try:
+            text = self._ansi.sub("", str(record.getMessage()))
+        except Exception:
+            return
+        level = record.levelname if record.levelname in {"WARNING", "ERROR", "CRITICAL"} else "INFO"
+        for line in text.splitlines():
+            if line.strip():
+                self._emitter(line, level)
+
+
+# ------------------------------------------------------------ 训练线程 ----
+class TrainWorker(QThread):
+    sig_log = pyqtSignal(str, str)
+    sig_progress = pyqtSignal(int, int)
+    sig_started = pyqtSignal(dict)
+    sig_epoch = pyqtSignal(dict)
+    sig_finished = pyqtSignal(dict)
+    sig_failed = pyqtSignal(str)
+
+    def __init__(self, cfg: dict, parent=None):
+        super().__init__(parent)
+        self.cfg = cfg
+        self._stop = False
+        self._trainer = None
+        self._batches = 0
+        self._epoch_no = 0
+
+    def request_stop(self):
+        self._stop = True
+
+    # ---- 回调：ultralytics 会在训练各阶段调用 ----
+    def _on_train_start(self, trainer):
+        self._trainer = trainer
+        self._epoch_no = int(getattr(trainer, "start_epoch", 0) or 0)
+        payload = {"epochs": int(trainer.epochs), "device": str(trainer.device)}
+        try:
+            payload["nc"] = len(trainer.data.get("names", {}))
+        except Exception:
+            payload["nc"] = 0
+        try:
+            payload["train_images"] = len(trainer.train_loader.dataset)
+        except Exception:
+            payload["train_images"] = 0
+        self.sig_started.emit(payload)
+
+    def _on_train_epoch_start(self, trainer):
+        # 用自增计数标注轮次：训练结束后最终验证会再次触发 on_fit_epoch_end
+        self._epoch_no += 1
+
+    def _on_train_batch_end(self, trainer):
+        if self._stop:
+            trainer.stop = True
+        self._batches += 1
+        try:
+            batches_per_epoch = len(trainer.train_loader)
+        except Exception:
+            batches_per_epoch = 0
+        if batches_per_epoch:
+            total = batches_per_epoch * int(trainer.epochs)
+            if self._batches % 5 == 0 or self._batches >= total:
+                self.sig_progress.emit(min(self._batches, total), total)
+
+    def _on_fit_epoch_end(self, trainer):
+        self._trainer = trainer
+        metrics = {}
+        for key, value in (trainer.metrics or {}).items():
+            try:
+                metrics[str(key).split("/")[-1]] = float(value)
+            except (TypeError, ValueError):
+                continue
+        losses = {}
+        try:
+            for key, value in trainer.label_loss_items(trainer.tloss).items():
+                losses[str(key).split("/")[-1]] = float(value)
+        except Exception:
+            pass
+        self.sig_epoch.emit({
+            "epoch": self._epoch_no or int(trainer.epoch) + 1,
+            "epochs": int(trainer.epochs),
+            "metrics": metrics,
+            "loss": losses,
+            "epoch_time": float(getattr(trainer, "epoch_time", 0.0) or 0.0),
+        })
+        if self._stop:
+            trainer.stop = True
+
+    def run(self):
+        from ultralytics.utils import LOGGER
+
+        bridge = _LogBridge(self.sig_log.emit)
+        LOGGER.addHandler(bridge)
+        try:
+            from ultralytics import YOLO
+
+            self.sig_log.emit(f"加载权重：{self.cfg['model']}", "INFO")
+            model = YOLO(self.cfg["model"])
+            model.add_callback("on_train_start", self._on_train_start)
+            model.add_callback("on_train_epoch_start", self._on_train_epoch_start)
+            model.add_callback("on_train_batch_end", self._on_train_batch_end)
+            model.add_callback("on_fit_epoch_end", self._on_fit_epoch_end)
+            model.train(**self.cfg["args"])
+
+            trainer = self._trainer
+            save_dir = Path(getattr(trainer, "save_dir", self.cfg["args"].get("project", ROOT)))
+            best = save_dir / "weights" / "best.pt"
+            fitness = None
+            try:
+                fitness = float(trainer.best_fitness or 0.0)
+            except Exception:
+                pass
+            self.sig_finished.emit({
+                "save_dir": str(save_dir),
+                "best": str(best) if best.exists() else "",
+                "fitness": fitness,
+            })
+        except Exception:
+            self.sig_failed.emit(traceback.format_exc())
+        finally:
+            LOGGER.removeHandler(bridge)
+
+
+# --------------------------------------------------------- GPU 信息查询 ----
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def query_gpu():
+    """返回首块 GPU 的名称 / 显存 / 利用率，失败返回 None。"""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=4, creationflags=_NO_WINDOW,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            return None
+        first = result.stdout.strip().splitlines()[0]
+        name, used, total, util = [part.strip() for part in first.split(",")]
+        return {"name": name, "used": float(used), "total": float(total), "util": float(util)}
+    except Exception:
+        return None
+
+
+def query_gpu_count() -> int:
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=4, creationflags=_NO_WINDOW,
+        )
+        if result.returncode == 0:
+            return len([line for line in result.stdout.splitlines() if line.strip()])
+    except Exception:
+        pass
+    return 0
+
+
+def dataset_summary(yaml_path: Path):
+    """解析数据集 yaml，返回 (类别数, 图片统计文本)。"""
+    try:
+        import yaml
+
+        data = yaml.safe_load(Path(yaml_path).read_text(encoding="utf-8")) or {}
+        names = data.get("names") or []
+        if isinstance(names, dict):
+            names = list(names.values())
+        base = Path(data.get("path") or Path(yaml_path).parent)
+        if not base.is_absolute():
+            base = (Path(yaml_path).parent / base).resolve()
+
+        def count_images(split):
+            value = data.get(split)
+            if not value:
+                return None
+            items = value if isinstance(value, list) else [value]
+            exts = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff", ".dng"}
+            total = 0
+            for item in items:
+                folder = Path(item)
+                folder = folder if folder.is_absolute() else base / folder
+                if folder.is_dir():
+                    total += sum(1 for p in folder.rglob("*") if p.suffix.lower() in exts)
+            return total
+
+        train_n, val_n = count_images("train"), count_images("val")
+        parts = [f"类别 {len(names)}"]
+        if train_n is not None:
+            parts.append(f"训练 {train_n} 张")
+        if val_n is not None:
+            parts.append(f"验证 {val_n} 张")
+        return len(names), " · ".join(parts)
+    except Exception as exc:
+        return None, f"数据集解析失败：{exc}"
+
+
+# ------------------------------------------------------------ 主界面 ----
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("YOLO26 Suite · 训练控制台")
+        self.setWindowIcon(svg_icon("logo", ACCENT, 64))
+        self.resize(1440, 900)
+        self.setMinimumSize(1180, 740)
+
+        self.worker = None
+        self.verify_window = None
+        self.history = {
+            "box_loss": [], "cls_loss": [], "dfl_loss": [],
+            "mAP50": [], "mAP50-95": [],
+        }
+        self.total_epochs = 0
+        self.last_epoch_done = 0
+
+        self._build_ui()
+        self._apply_state("idle")
+
+        self.gpu_timer = QTimer(self)
+        self.gpu_timer.timeout.connect(self._refresh_gpu)
+        self.gpu_timer.start(2500)
+        self._refresh_gpu()
+
+    # -------------------------------------------------------- 界面构建 ----
+    def _build_ui(self):
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(18, 14, 18, 6)
+        outer.setSpacing(12)
+
+        outer.addWidget(self._build_header())
+
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        body.addWidget(self._build_left_panel())
+        body.addWidget(self._build_right_panel(), 1)
+        outer.addLayout(body, 1)
+
+        self.statusBar().showMessage("就绪")
+
+    def _build_header(self):
+        header = QWidget()
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(12)
+
+        logo = QLabel()
+        logo.setPixmap(svg_icon("logo", ACCENT, 34).pixmap(34, 34))
+        logo.setFixedSize(34, 34)
+        layout.addWidget(logo)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(1)
+        title = QLabel("YOLO26 Suite")
+        title.setObjectName("Title")
+        subtitle = QLabel("训练 · 验证 · 实时推理一体工作台 | Ultralytics 本地 GPU")
+        subtitle.setObjectName("SubTitle")
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        layout.addLayout(titles)
+        layout.addStretch(1)
+
+        self.gpu_chip = QLabel("GPU 检测中…")
+        self.gpu_chip.setObjectName("Chip")
+        layout.addWidget(self.gpu_chip)
+
+        self.status_pill = QLabel("就绪")
+        self.status_pill.setObjectName("Pill")
+        layout.addWidget(self.status_pill)
+        return header
+
+    def _build_left_panel(self):
+        panel = QWidget()
+        panel.setObjectName("LeftPanel")
+        panel.setFixedWidth(392)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+
+        # ---- 数据与模型 ----
+        card, body = make_card("数据与模型", "layers")
+
+        self.dataset_edit = QLineEdit()
+        self.dataset_edit.setPlaceholderText("选择 data.yaml")
+        browse_dataset = QPushButton()
+        browse_dataset.setObjectName("IconOnly")
+        browse_dataset.setIcon(svg_icon("folder", MUTED, 17))
+        browse_dataset.setFixedSize(32, 32)
+        browse_dataset.setToolTip("浏览数据集 yaml")
+        browse_dataset.clicked.connect(self._pick_dataset)
+        body.addWidget(field_row("数据集", self.dataset_edit, browse_dataset))
+
+        self.dataset_info = QLabel("尚未选择数据集")
+        self.dataset_info.setObjectName("StatSub")
+        self.dataset_info.setWordWrap(True)
+        body.addWidget(self.dataset_info)
+
+        self.model_combo = QComboBox()
+        self._fill_models()
+        browse_model = QPushButton()
+        browse_model.setObjectName("IconOnly")
+        browse_model.setIcon(svg_icon("file", MUTED, 17))
+        browse_model.setFixedSize(32, 32)
+        browse_model.setToolTip("选择自定义权重")
+        browse_model.clicked.connect(self._pick_model)
+        body.addWidget(field_row("模型", self.model_combo, browse_model))
+
+        self.outdir_edit = QLineEdit(str(ROOT / "runs" / "train"))
+        browse_outdir = QPushButton()
+        browse_outdir.setObjectName("IconOnly")
+        browse_outdir.setIcon(svg_icon("folder", MUTED, 17))
+        browse_outdir.setFixedSize(32, 32)
+        browse_outdir.setToolTip("选择输出目录")
+        browse_outdir.clicked.connect(self._pick_outdir)
+        body.addWidget(field_row("输出目录", self.outdir_edit, browse_outdir))
+
+        layout.addWidget(card)
+
+        # ---- 训练参数 ----
+        card, body = make_card("训练参数", "target")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(9)
+
+        self.epochs_spin = QSpinBox()
+        self.epochs_spin.setRange(1, 2000)
+        self.epochs_spin.setValue(100)
+
+        self.imgsz_combo = QComboBox()
+        self.imgsz_combo.setEditable(True)
+        for size in (320, 416, 512, 640, 768, 960, 1280):
+            self.imgsz_combo.addItem(str(size))
+        self.imgsz_combo.setCurrentText("640")
+
+        self.batch_spin = QSpinBox()
+        self.batch_spin.setRange(-1, 512)
+        self.batch_spin.setValue(16)
+        self.batch_spin.setToolTip("-1 表示自动选择 batch（需 GPU）")
+
+        self.device_combo = QComboBox()
+        gpu_count = query_gpu_count()
+        for idx in range(max(gpu_count, 1)):
+            self.device_combo.addItem(f"GPU {idx}", str(idx))
+        self.device_combo.addItem("CPU", "cpu")
+
+        self.workers_spin = QSpinBox()
+        self.workers_spin.setRange(0, 32)
+        self.workers_spin.setValue(8)
+
+        self.optimizer_combo = QComboBox()
+        self.optimizer_combo.addItems(["auto", "SGD", "Adam", "AdamW", "NAdam", "RAdam"])
+        self.optimizer_combo.setEditable(True)
+
+        self.lr0_spin = QDoubleSpinBox()
+        self.lr0_spin.setRange(0.0, 1.0)
+        self.lr0_spin.setDecimals(5)
+        self.lr0_spin.setSingleStep(0.001)
+        self.lr0_spin.setValue(0.01)
+
+        self.patience_spin = QSpinBox()
+        self.patience_spin.setRange(1, 1000)
+        self.patience_spin.setValue(100)
+
+        fields = [
+            ("轮数", self.epochs_spin), ("尺寸", self.imgsz_combo),
+            ("批大小", self.batch_spin), ("设备", self.device_combo),
+            ("线程", self.workers_spin), ("优化器", self.optimizer_combo),
+            ("学习率", self.lr0_spin), ("早停", self.patience_spin),
+        ]
+        for idx, (label, widget) in enumerate(fields):
+            cell = QWidget()
+            cell_layout = QVBoxLayout(cell)
+            cell_layout.setContentsMargins(0, 0, 0, 0)
+            cell_layout.setSpacing(4)
+            caption = QLabel(label)
+            caption.setObjectName("Muted")
+            cell_layout.addWidget(caption)
+            cell_layout.addWidget(widget)
+            grid.addWidget(cell, idx // 2, idx % 2)
+        body.addLayout(grid)
+
+        checks = QHBoxLayout()
+        checks.setSpacing(16)
+        self.cache_check = QCheckBox("缓存数据")
+        self.amp_check = QCheckBox("混合精度")
+        self.amp_check.setChecked(True)
+        self.plots_check = QCheckBox("生成图表")
+        self.plots_check.setChecked(True)
+        self.resume_check = QCheckBox("断点续训")
+        for box in (self.cache_check, self.amp_check, self.plots_check, self.resume_check):
+            checks.addWidget(box)
+        checks.addStretch(1)
+        body.addLayout(checks)
+        layout.addWidget(card)
+
+        # ---- 操作 ----
+        card, body = make_card("操作", "play")
+        self.start_btn = QPushButton("  开始训练")
+        self.start_btn.setObjectName("Primary")
+        self.start_btn.setIcon(svg_icon("play", "#ffffff", 16))
+        self.start_btn.setMinimumHeight(38)
+        self.start_btn.clicked.connect(self._start_training)
+
+        self.stop_btn = QPushButton("  停止训练")
+        self.stop_btn.setObjectName("Danger")
+        self.stop_btn.setIcon(svg_icon("stop", "#ffffff", 15))
+        self.stop_btn.setMinimumHeight(38)
+        self.stop_btn.clicked.connect(self._stop_training)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(9)
+        buttons.addWidget(self.start_btn, 1)
+        buttons.addWidget(self.stop_btn, 1)
+        body.addLayout(buttons)
+
+        self.open_btn = QPushButton("  打开结果目录")
+        self.open_btn.setObjectName("Ghost")
+        self.open_btn.setIcon(svg_icon("folder", MUTED, 15))
+        self.open_btn.setMinimumHeight(34)
+        self.open_btn.clicked.connect(self._open_outdir)
+        body.addWidget(self.open_btn)
+
+        self.verify_btn = QPushButton("  验证模型（图片 / 视频 / RTSP / 摄像头）")
+        self.verify_btn.setObjectName("Ghost")
+        self.verify_btn.setIcon(svg_icon("target", MUTED, 15))
+        self.verify_btn.setMinimumHeight(34)
+        self.verify_btn.clicked.connect(self._open_verify)
+        body.addWidget(self.verify_btn)
+        layout.addWidget(card)
+
+        layout.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(panel)
+        scroll.setFixedWidth(392 + 12)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        return scroll
+
+    def _build_right_panel(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+
+        # 指标卡
+        stats = QHBoxLayout()
+        stats.setSpacing(12)
+        self.stat_epoch = StatCard("当前 Epoch", "layers")
+        self.stat_progress = StatCard("训练进度", "chart")
+        self.stat_map = StatCard("mAP50", "target")
+        self.stat_gpu = StatCard("显存占用", "chip")
+        for card in (self.stat_epoch, self.stat_progress, self.stat_map, self.stat_gpu):
+            stats.addWidget(card, 1)
+        layout.addLayout(stats)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        layout.addWidget(self.progress_bar)
+
+        # 曲线
+        charts = QHBoxLayout()
+        charts.setSpacing(12)
+
+        card, body = make_card("损失曲线", "chart")
+        self.loss_chart = ChartWidget()
+        self.loss_chart.configure([("box_loss", "#60a5fa"), ("cls_loss", CYAN), ("dfl_loss", "#a78bfa")])
+        body.addWidget(self.loss_chart)
+        charts.addWidget(card, 1)
+
+        card, body = make_card("精度曲线", "target")
+        self.map_chart = ChartWidget()
+        self.map_chart.configure([("mAP50", OK), ("mAP50-95", WARN)])
+        body.addWidget(self.map_chart)
+        charts.addWidget(card, 1)
+        layout.addLayout(charts, 3)
+
+        # 日志
+        card, body = make_card("训练日志", "terminal")
+        tools = QHBoxLayout()
+        tools.addStretch(1)
+        self.autoscroll_check = QCheckBox("自动滚动")
+        self.autoscroll_check.setChecked(True)
+        tools.addWidget(self.autoscroll_check)
+        clear_btn = QPushButton()
+        clear_btn.setObjectName("IconOnly")
+        clear_btn.setIcon(svg_icon("broom", MUTED, 16))
+        clear_btn.setFixedSize(30, 28)
+        clear_btn.setToolTip("清空日志")
+        clear_btn.clicked.connect(lambda: self.console.clear())
+        tools.addWidget(clear_btn)
+        body.insertLayout(0, tools)
+
+        self.console = QPlainTextEdit()
+        self.console.setObjectName("Console")
+        self.console.setReadOnly(True)
+        self.console.setMaximumBlockCount(6000)
+        self.console.setMinimumHeight(220)
+        self.console.setPlaceholderText("训练日志将实时显示在这里…")
+        body.addWidget(self.console, 1)
+        layout.addWidget(card, 4)
+        return panel
+
+    # -------------------------------------------------------- 交互逻辑 ----
+    def _fill_models(self):
+        self.model_combo.clear()
+        weights = sorted((ROOT / "weights").glob("*.pt"))
+        for path in weights:
+            size_mb = path.stat().st_size / 1024 / 1024
+            self.model_combo.addItem(f"{path.name}  ·  {size_mb:.0f} MB", str(path))
+        if not weights:
+            self.model_combo.addItem("yolo26n.pt", "yolo26n.pt")
+        # 默认选中 yolo26n 检测权重，避免默认落在 pose / 自定义权重上
+        for idx in range(self.model_combo.count()):
+            if Path(str(self.model_combo.itemData(idx))).name == "yolo26n.pt":
+                self.model_combo.setCurrentIndex(idx)
+                break
+
+    def _pick_dataset(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择数据集配置", str(ROOT), "数据集配置 (*.yaml *.yml)")
+        if not path:
+            return
+        self.dataset_edit.setText(path)
+        count, text = dataset_summary(Path(path))
+        self.dataset_info.setText(text)
+        if count is None:
+            self.dataset_info.setStyleSheet(f"color:{DANGER};")
+        elif count == 0:
+            self.dataset_info.setStyleSheet(f"color:{WARN};")
+        else:
+            self.dataset_info.setStyleSheet(f"color:{MUTED};")
+
+    def _pick_model(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择模型权重", str(ROOT / "weights"), "PyTorch 权重 (*.pt)")
+        if not path:
+            return
+        name = Path(path).name
+        size_mb = Path(path).stat().st_size / 1024 / 1024
+        self.model_combo.addItem(f"{name}  ·  {size_mb:.0f} MB", path)
+        self.model_combo.setCurrentIndex(self.model_combo.count() - 1)
+
+    def _pick_outdir(self):
+        path = QFileDialog.getExistingDirectory(self, "选择输出目录", self.outdir_edit.text())
+        if path:
+            self.outdir_edit.setText(path)
+
+    def _open_outdir(self):
+        folder = Path(self.outdir_edit.text())
+        if self.last_save_dir:
+            folder = Path(self.last_save_dir)
+        if folder.exists():
+            os.startfile(str(folder)) if os.name == "nt" else None
+        else:
+            self.statusBar().showMessage(f"目录不存在：{folder}", 5000)
+
+    def _open_verify(self):
+        """打开验证窗口，默认使用本次训练产出的 best.pt。"""
+        model = ""
+        if self.last_save_dir:
+            best = Path(self.last_save_dir) / "weights" / "best.pt"
+            if best.exists():
+                model = str(best)
+        if not model:
+            model = str(self.model_combo.currentData() or "")
+        if self.verify_window is None:
+            self.verify_window = VerificationWindow(self)
+        self.verify_window.set_model(model)
+        self.verify_window.show()
+        self.verify_window.raise_()
+        self.verify_window.activateWindow()
+
+    last_save_dir = ""
+
+    def _collect_args(self):
+        dataset = self.dataset_edit.text().strip()
+        if not dataset or not Path(dataset).is_file():
+            QMessageBox.warning(self, "缺少数据集", "请先选择有效的数据集 yaml 文件。")
+            return None
+        model_path = self.model_combo.currentData()
+        if not model_path:
+            QMessageBox.warning(self, "缺少模型", "请选择预训练模型权重。")
+            return None
+        outdir = self.outdir_edit.text().strip() or str(ROOT / "runs" / "train")
+        try:
+            imgsz = int(self.imgsz_combo.currentText())
+        except ValueError:
+            QMessageBox.warning(self, "参数错误", "推理尺寸必须是整数。")
+            return None
+
+        name = time.strftime("train_%Y%m%d_%H%M%S")
+        args = {
+            "data": dataset,
+            "epochs": self.epochs_spin.value(),
+            "imgsz": imgsz,
+            "batch": self.batch_spin.value(),
+            "device": self.device_combo.currentData(),
+            "workers": self.workers_spin.value(),
+            "optimizer": self.optimizer_combo.currentText(),
+            "lr0": self.lr0_spin.value(),
+            "patience": self.patience_spin.value(),
+            "project": outdir,
+            "name": name,
+            "exist_ok": False,
+            "cache": self.cache_check.isChecked(),
+            "amp": self.amp_check.isChecked(),
+            "plots": self.plots_check.isChecked(),
+            "verbose": True,
+        }
+        if self.resume_check.isChecked():
+            args["resume"] = True
+        return {"model": model_path, "args": args}
+
+    def _start_training(self):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        cfg = self._collect_args()
+        if cfg is None:
+            return
+
+        self.history = {key: [] for key in self.history}
+        self.loss_chart.clear()
+        self.map_chart.clear()
+        self.progress_bar.setValue(0)
+        self.stat_epoch.set_value("—", )
+        self.stat_map.set_value("—", "mAP50-95：—")
+        self.total_epochs = 0
+        self.last_epoch_done = 0
+        self._apply_state("running")
+        self._append_log(f"开始训练：{cfg['model']}", "INFO")
+        self._append_log("参数：" + ", ".join(f"{k}={v}" for k, v in cfg["args"].items()), "INFO")
+
+        self.worker = TrainWorker(cfg, self)
+        self.worker.sig_log.connect(self._append_log)
+        self.worker.sig_progress.connect(self._on_progress)
+        self.worker.sig_started.connect(self._on_started)
+        self.worker.sig_epoch.connect(self._on_epoch)
+        self.worker.sig_finished.connect(self._on_finished)
+        self.worker.sig_failed.connect(self._on_failed)
+        self.worker.start()
+        self.statusBar().showMessage("训练已启动")
+
+    def _stop_training(self):
+        if self.worker is None or not self.worker.isRunning():
+            return
+        self.worker.request_stop()
+        self._append_log("已请求停止，将在当前 epoch 结束后终止训练", "WARNING")
+        self.statusBar().showMessage("正在停止训练…")
+
+    def _on_started(self, payload: dict):
+        self.total_epochs = payload.get("epochs", 0)
+        self.stat_epoch.set_value(f"1 / {self.total_epochs}" if self.total_epochs else "—",
+                                  f"类别 {payload.get('nc', 0)} · 训练图 {payload.get('train_images', 0)}")
+        self._append_log(f"设备 {payload.get('device')} · 共 {self.total_epochs} 轮", "INFO")
+
+    def _on_progress(self, current: int, total: int):
+        percent = int(current / total * 100) if total else 0
+        self.progress_bar.setValue(percent)
+        self.stat_progress.set_value(f"{percent}%", f"{current} / {total} 批次")
+
+    def _on_epoch(self, payload: dict):
+        epoch, epochs = payload["epoch"], payload["epochs"]
+        metrics, loss = payload["metrics"], payload["loss"]
+        self.total_epochs = epochs or self.total_epochs
+
+        map50 = metrics.get("mAP50(B)") or metrics.get("mAP50(M)") or metrics.get("top1_acc") or 0.0
+        map5095 = metrics.get("mAP50-95(B)") or metrics.get("mAP50-95(M)") or metrics.get("top5_acc") or 0.0
+        self.stat_epoch.set_value(f"{epoch} / {epochs}", f"单轮耗时 {payload.get('epoch_time', 0):.1f}s")
+        self.stat_map.set_value(f"{map50:.3f}", f"mAP50-95：{map5095:.3f}")
+
+        # ultralytics 在训练结束后会用 best.pt 再做一次最终验证并重复触发回调，这里按 epoch 覆盖而不是追加
+        values = {
+            "box_loss": loss.get("box_loss", 0.0),
+            "cls_loss": loss.get("cls_loss", 0.0),
+            "dfl_loss": loss.get("dfl_loss", 0.0),
+            "mAP50": map50,
+            "mAP50-95": map5095,
+        }
+        replace_last = epoch == self.last_epoch_done and self.history["mAP50"]
+        for key, value in values.items():
+            if replace_last:
+                self.history[key][-1] = value
+            else:
+                self.history[key].append(value)
+        self.last_epoch_done = epoch
+
+        self.loss_chart.set_data(self.history, epochs)
+        self.map_chart.set_data(self.history, epochs)
+
+        if not replace_last:
+            self._append_log(
+                f"第 {epoch}/{epochs} 轮完成 · box={loss.get('box_loss', 0):.4f} "
+                f"cls={loss.get('cls_loss', 0):.4f} dfl={loss.get('dfl_loss', 0):.4f} "
+                f"mAP50={map50:.4f} mAP50-95={map5095:.4f}",
+                "INFO",
+            )
+
+    def _on_finished(self, payload: dict):
+        self._apply_state("done")
+        finished_all = bool(self.total_epochs) and self.last_epoch_done >= self.total_epochs
+        if finished_all:
+            self.progress_bar.setValue(100)
+        self.last_save_dir = payload.get("save_dir", "")
+        self._append_log("训练完成" if finished_all else "训练已提前停止", "INFO")
+        if payload.get("best"):
+            self._append_log(f"最佳权重：{payload['best']}", "INFO")
+        message = "训练完成" if finished_all else "训练已停止"
+        self.statusBar().showMessage(f"{message}，结果目录：{self.last_save_dir}", 15000)
+
+    def _on_failed(self, message: str):
+        self._apply_state("error")
+        for line in message.splitlines():
+            self._append_log(line, "ERROR")
+        self.statusBar().showMessage("训练失败，请查看日志", 15000)
+
+    def _apply_state(self, state: str):
+        styles = {
+            "idle": ("就绪", f"color:{MUTED}; background:#161d29;"),
+            "running": ("训练中", f"color:{CYAN}; background:#0e2b33;"),
+            "done": ("已完成", f"color:{OK}; background:#0f2b1b;"),
+            "error": ("异常", f"color:{DANGER}; background:#2c1418;"),
+        }
+        text, style = styles.get(state, styles["idle"])
+        self.status_pill.setText(text)
+        self.status_pill.setStyleSheet(style)
+        running = state == "running"
+        self.start_btn.setEnabled(not running)
+        self.stop_btn.setEnabled(running)
+        for widget in (self.dataset_edit, self.model_combo, self.outdir_edit, self.epochs_spin,
+                       self.imgsz_combo, self.batch_spin, self.device_combo, self.workers_spin,
+                       self.optimizer_combo, self.lr0_spin, self.patience_spin):
+            widget.setEnabled(not running)
+
+    def _append_log(self, text: str, level: str = "INFO"):
+        color = {"WARNING": WARN, "ERROR": DANGER}.get(level, "#c8d4e6")
+        prefix = "" if level == "INFO" else f"[{level}] "
+        self.console.appendHtml(
+            f'<span style="color:{color}; white-space:pre-wrap;">{html.escape(prefix + text)}</span>'
+        )
+        if self.autoscroll_check.isChecked():
+            bar = self.console.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def _refresh_gpu(self):
+        info = query_gpu()
+        if not info:
+            self.gpu_chip.setText("未检测到 NVIDIA GPU")
+            self.stat_gpu.set_value("—", "CPU 训练模式")
+            return
+        short_name = info["name"].replace("NVIDIA GeForce ", "")
+        self.gpu_chip.setText(f"{short_name} · {info['total'] / 1024:.0f}GB")
+        self.stat_gpu.set_value(
+            f"{info['used'] / 1024:.1f} / {info['total'] / 1024:.1f} GB",
+            f"利用率 {info['util']:.0f}%",
+        )
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            answer = QMessageBox.question(
+                self, "训练进行中", "训练仍在进行，确定要退出吗？\n退出将请求停止训练。",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
+            self.worker.request_stop()
+            self.worker.wait(8000)
+        if self.verify_window is not None:
+            self.verify_window.close()
+        event.accept()
+
+
+# ------------------------------------------------------ 模型验证：预览区 ----
+class PreviewLabel(QLabel):
+    """等比缩放的检测画面显示区。"""
+
+    def __init__(self, placeholder: str = "选择输入源后点击“开始验证”", parent=None):
+        super().__init__(parent)
+        self.setObjectName("Preview")
+        self.setAlignment(Qt.AlignCenter)
+        self.setText(placeholder)
+        self.setMinimumSize(520, 320)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._image = None
+
+    def set_image(self, image: QImage):
+        self._image = image
+        self._rescale()
+
+    def clear_image(self):
+        self._image = None
+        self.setPixmap(QPixmap())
+        self.setText("选择输入源后点击“开始验证”")
+
+    def _rescale(self):
+        if self._image is None or self.width() <= 4 or self.height() <= 4:
+            return
+        self.setPixmap(
+            QPixmap.fromImage(self._image).scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rescale()
+
+
+# ------------------------------------------------------ 模型验证：推理线程 ----
+class InferenceWorker(QThread):
+    """加载模型并对图片 / 视频 / RTSP / USB 摄像头做实时推理。"""
+
+    sig_frame = pyqtSignal(QImage)
+    sig_stats = pyqtSignal(dict)
+    sig_detections = pyqtSignal(list)
+    sig_log = pyqtSignal(str, str)
+    sig_finished = pyqtSignal(dict)
+    sig_failed = pyqtSignal(str)
+
+    def __init__(self, cfg: dict, parent=None):
+        super().__init__(parent)
+        self.cfg = cfg
+        self._run = True
+        self._fps = 0.0
+        self._t_prev = time.time()
+
+    def stop(self):
+        self._run = False
+
+    def _open_capture(self, cv2, kind: str, source):
+        if kind == "camera":
+            index = int(source)
+            cap = None
+            if os.name == "nt":
+                cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+                if not cap.isOpened():
+                    cap.release()
+                    cap = None
+            if cap is None:
+                cap = cv2.VideoCapture(index)
+            self._apply_capture(cap, cv2)
+            return cap
+        cap = cv2.VideoCapture(str(source))
+        if kind == "stream":
+            cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
+            cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
+        return cap
+
+    def _apply_capture(self, cap, cv2):
+        """按界面设置调整摄像头采集分辨率与帧率，并回报驱动实际生效值。"""
+        capture = self.cfg.get("capture") or {}
+        resolution = capture.get("resolution")
+        fps = capture.get("fps") or 0
+        if resolution:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, resolution[0])
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, resolution[1])
+        if fps:
+            cap.set(cv2.CAP_PROP_FPS, fps)
+        if not cap.isOpened():
+            return
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        actual_fps = cap.get(cv2.CAP_PROP_FPS)
+        self.sig_log.emit(f"摄像头采集：{width}×{height} @ {actual_fps:.0f} fps（驱动实际生效值）", "INFO")
+
+    def _predict(self, model, frame):
+        start = time.time()
+        results = model.predict(
+            frame,
+            conf=self.cfg["conf"],
+            iou=self.cfg["iou"],
+            imgsz=self.cfg["imgsz"],
+            device=self.cfg["device"],
+            verbose=False,
+        )
+        result = results[0]
+        annotated = result.plot()
+        elapsed = time.time() - start
+
+        rgb = np.ascontiguousarray(annotated[:, :, ::-1])
+        height, width = rgb.shape[:2]
+        self.sig_frame.emit(QImage(rgb.data, width, height, 3 * width, QImage.Format_RGB888).copy())
+
+        detections = []
+        boxes = result.boxes
+        if boxes is not None and len(boxes):
+            names = result.names
+            for xyxy, conf, cls in zip(boxes.xyxy.tolist(), boxes.conf.tolist(), boxes.cls.tolist()):
+                detections.append({
+                    "name": names[int(cls)],
+                    "conf": float(conf),
+                    "xyxy": [round(float(v), 1) for v in xyxy],
+                })
+            detections.sort(key=lambda item: item["conf"], reverse=True)
+        self.sig_detections.emit(detections)
+
+        now = time.time()
+        instant = 1.0 / max(now - self._t_prev, 1e-6)
+        self._fps = instant if self._fps == 0 else self._fps * 0.85 + instant * 0.15
+        self._t_prev = now
+        self.sig_stats.emit({
+            "fps": self._fps,
+            "count": len(detections),
+            "size": (width, height),
+            "infer_ms": elapsed * 1000,
+        })
+
+    def run(self):
+        import cv2
+
+        try:
+            from ultralytics import YOLO
+
+            self.sig_log.emit(f"加载模型：{self.cfg['model']}", "INFO")
+            model = YOLO(self.cfg["model"])
+            kind = self.cfg["kind"]
+            source = self.cfg["source"]
+            self._t_prev = time.time()
+
+            if kind == "image":
+                frame = cv2.imread(str(source))
+                if frame is None:
+                    raise RuntimeError(f"无法读取图片：{source}")
+                self._predict(model, frame)
+                self.sig_finished.emit({"reason": "image"})
+                return
+
+            cap = self._open_capture(cv2, kind, source)
+            if not cap.isOpened():
+                raise RuntimeError(f"无法打开视频源：{source}")
+
+            reason = None
+            while self._run:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    if kind == "video":
+                        reason = "end"
+                        break
+                    self.sig_log.emit("取帧失败，2 秒后重连…", "WARNING")
+                    cap.release()
+                    time.sleep(2)
+                    if not self._run:
+                        break
+                    cap = self._open_capture(cv2, kind, source)
+                    continue
+                self._predict(model, frame)
+            cap.release()
+            self.sig_finished.emit({"reason": reason or "stopped"})
+        except Exception:
+            self.sig_failed.emit(traceback.format_exc())
+
+
+# -------------------------------------------------------- 模型验证窗口 ----
+class VerificationWindow(QMainWindow):
+    """对训练好的权重做图片 / 视频 / RTSP / USB 摄像头验证。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("YOLO26 Suite · 模型验证")
+        self.setWindowIcon(svg_icon("target", ACCENT, 64))
+        self.resize(1260, 840)
+        self.setMinimumSize(1060, 720)
+
+        self.worker = None
+        self._last_image = None
+        self._latest_stats = {}
+        self._latest_dets = []
+        self._det_signature = None
+        self.snapshot_dir = ROOT / "runs" / "verify"
+
+        self._build_ui()
+        self._apply_state(False)
+
+        self.ui_timer = QTimer(self)
+        self.ui_timer.timeout.connect(self._refresh_panels)
+        self.ui_timer.start(250)
+
+    # -------------------------------------------------------- 界面构建 ----
+    def _build_ui(self):
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(18, 14, 18, 6)
+        outer.setSpacing(12)
+        outer.addWidget(self._build_header())
+
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        body.addWidget(self._build_settings())
+        body.addWidget(self._build_preview(), 1)
+        outer.addLayout(body, 1)
+        self.statusBar().showMessage("就绪")
+
+    def _build_header(self):
+        header = QWidget()
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(12)
+
+        logo = QLabel()
+        logo.setPixmap(svg_icon("target", CYAN, 32).pixmap(32, 32))
+        logo.setFixedSize(32, 32)
+        layout.addWidget(logo)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(1)
+        title = QLabel("模型验证")
+        title.setObjectName("Title")
+        subtitle = QLabel("图片 / 视频文件 / RTSP 流 / USB 摄像头 推理")
+        subtitle.setObjectName("SubTitle")
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        layout.addLayout(titles)
+        layout.addStretch(1)
+
+        self.state_chip = QLabel("未运行")
+        self.state_chip.setObjectName("Pill")
+        self.state_chip.setStyleSheet(f"color:{MUTED}; background:#161d29;")
+        layout.addWidget(self.state_chip)
+        return header
+
+    def _build_settings(self):
+        panel = QWidget()
+        panel.setObjectName("LeftPanel")
+        panel.setFixedWidth(382)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+
+        # 模型
+        card, body = make_card("模型权重", "layers")
+        self.model_edit = QLineEdit()
+        self.model_edit.setPlaceholderText("选择 .pt 权重（默认使用训练产出的 best.pt）")
+        browse_model = QPushButton()
+        browse_model.setObjectName("IconOnly")
+        browse_model.setIcon(svg_icon("file", MUTED, 17))
+        browse_model.setFixedSize(32, 32)
+        browse_model.clicked.connect(self._pick_model)
+        body.addWidget(field_row("权重", self.model_edit, browse_model))
+        layout.addWidget(card)
+
+        # 输入源
+        card, body = make_card("输入源", "camera")
+        self.kind_combo = QComboBox()
+        self.kind_combo.addItem("USB 摄像头", "camera")
+        self.kind_combo.addItem("视频文件", "video")
+        self.kind_combo.addItem("图片文件", "image")
+        self.kind_combo.addItem("RTSP / HTTP 流", "stream")
+        self.kind_combo.currentIndexChanged.connect(self._on_kind_changed)
+
+        self.source_edit = QLineEdit("0")
+        self.source_edit.setPlaceholderText("摄像头序号，0 为默认摄像头")
+        self.browse_source = QPushButton()
+        self.browse_source.setObjectName("IconOnly")
+        self.browse_source.setIcon(svg_icon("folder", MUTED, 17))
+        self.browse_source.setFixedSize(32, 32)
+        self.browse_source.setToolTip("选择本地文件")
+        self.browse_source.clicked.connect(self._pick_source)
+
+        body.addWidget(field_row("类型", self.kind_combo))
+        body.addWidget(field_row("来源", self.source_edit, self.browse_source))
+
+        # 摄像头采集参数（仅 USB 摄像头生效）
+        self.res_combo = QComboBox()
+        self.res_combo.addItem("相机默认", None)
+        for width, height in ((640, 480), (800, 600), (1280, 720), (1280, 960),
+                              (1920, 1080), (2560, 1440), (3840, 2160)):
+            self.res_combo.addItem(f"{width} × {height}", (width, height))
+
+        self.fps_spin = QSpinBox()
+        self.fps_spin.setRange(0, 120)
+        self.fps_spin.setValue(0)
+        self.fps_spin.setSpecialValueText("相机默认")
+        self.fps_spin.setSuffix(" fps")
+        self.fps_spin.setToolTip("仅部分相机驱动支持帧率设置")
+
+        body.addWidget(field_row("分辨率", self.res_combo))
+        body.addWidget(field_row("采集帧率", self.fps_spin))
+        layout.addWidget(card)
+
+        # 参数
+        card, body = make_card("推理参数", "target")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(9)
+
+        self.conf_spin = QDoubleSpinBox()
+        self.conf_spin.setRange(0.01, 0.99)
+        self.conf_spin.setSingleStep(0.05)
+        self.conf_spin.setDecimals(2)
+        self.conf_spin.setValue(0.25)
+
+        self.iou_spin = QDoubleSpinBox()
+        self.iou_spin.setRange(0.01, 0.99)
+        self.iou_spin.setSingleStep(0.05)
+        self.iou_spin.setDecimals(2)
+        self.iou_spin.setValue(0.45)
+
+        self.imgsz_combo = QComboBox()
+        self.imgsz_combo.setEditable(True)
+        for size in (320, 416, 512, 640, 768, 960, 1280):
+            self.imgsz_combo.addItem(str(size))
+        self.imgsz_combo.setCurrentText("640")
+
+        self.device_combo = QComboBox()
+        for idx in range(max(query_gpu_count(), 1)):
+            self.device_combo.addItem(f"GPU {idx}", str(idx))
+        self.device_combo.addItem("CPU", "cpu")
+
+        for idx, (label, widget) in enumerate([("置信度", self.conf_spin), ("IoU", self.iou_spin),
+                                              ("尺寸", self.imgsz_combo), ("设备", self.device_combo)]):
+            cell = QWidget()
+            cell_layout = QVBoxLayout(cell)
+            cell_layout.setContentsMargins(0, 0, 0, 0)
+            cell_layout.setSpacing(4)
+            caption = QLabel(label)
+            caption.setObjectName("Muted")
+            cell_layout.addWidget(caption)
+            cell_layout.addWidget(widget)
+            grid.addWidget(cell, idx // 2, idx % 2)
+        body.addLayout(grid)
+        layout.addWidget(card)
+
+        # 操作
+        card, body = make_card("操作", "play")
+        self.start_btn = QPushButton("  开始验证")
+        self.start_btn.setObjectName("Primary")
+        self.start_btn.setIcon(svg_icon("play", "#ffffff", 16))
+        self.start_btn.setMinimumHeight(38)
+        self.start_btn.clicked.connect(self._start)
+
+        self.stop_btn = QPushButton("  停止")
+        self.stop_btn.setObjectName("Danger")
+        self.stop_btn.setIcon(svg_icon("stop", "#ffffff", 15))
+        self.stop_btn.setMinimumHeight(38)
+        self.stop_btn.clicked.connect(self._stop)
+
+        row = QHBoxLayout()
+        row.setSpacing(9)
+        row.addWidget(self.start_btn, 1)
+        row.addWidget(self.stop_btn, 1)
+        body.addLayout(row)
+
+        self.snap_btn = QPushButton("  保存当前画面")
+        self.snap_btn.setObjectName("Ghost")
+        self.snap_btn.setIcon(svg_icon("snapshot", MUTED, 15))
+        self.snap_btn.setMinimumHeight(34)
+        self.snap_btn.clicked.connect(self._snapshot)
+        body.addWidget(self.snap_btn)
+        layout.addWidget(card)
+
+        layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(panel)
+        scroll.setFixedWidth(382 + 12)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        return scroll
+
+    def _build_preview(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+
+        stats = QHBoxLayout()
+        stats.setSpacing(12)
+        self.stat_fps = StatCard("实时 FPS", "chart")
+        self.stat_count = StatCard("目标数量", "target")
+        self.stat_size = StatCard("画面尺寸", "image")
+        self.stat_infer = StatCard("单帧耗时", "chip")
+        for card in (self.stat_fps, self.stat_count, self.stat_size, self.stat_infer):
+            stats.addWidget(card, 1)
+        layout.addLayout(stats)
+
+        card, body = make_card("检测画面", "camera")
+        self.preview = PreviewLabel()
+        body.addWidget(self.preview, 1)
+        layout.addWidget(card, 5)
+
+        card, body = make_card("检测结果", "terminal")
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["类别", "置信度", "位置 (x1, y1, x2, y2)"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.setMinimumHeight(150)
+        body.addWidget(self.table, 1)
+        layout.addWidget(card, 2)
+        return panel
+
+    # -------------------------------------------------------- 交互逻辑 ----
+    def set_model(self, path: str):
+        if path:
+            self.model_edit.setText(path)
+            self.model_edit.setToolTip(path)
+
+    def _on_kind_changed(self):
+        kind = self.kind_combo.currentData()
+        if kind == "camera":
+            self.source_edit.setPlaceholderText("摄像头序号，0 为默认摄像头")
+            if not self.source_edit.text().strip().isdigit():
+                self.source_edit.setText("0")
+            self.browse_source.setEnabled(False)
+        elif kind == "stream":
+            self.source_edit.setPlaceholderText("rtsp://user:pwd@ip:554/Streaming/Channels/101")
+            self.browse_source.setEnabled(False)
+        else:
+            self.source_edit.setPlaceholderText("选择本地视频文件" if kind == "video" else "选择本地图片")
+            self.browse_source.setEnabled(True)
+        is_camera = kind == "camera"
+        self.res_combo.setEnabled(is_camera)
+        self.fps_spin.setEnabled(is_camera)
+
+    def _pick_model(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择模型权重", str(ROOT / "weights"), "PyTorch 权重 (*.pt)")
+        if path:
+            self.model_edit.setText(path)
+
+    def _pick_source(self):
+        kind = self.kind_combo.currentData()
+        if kind == "video":
+            path, _ = QFileDialog.getOpenFileName(
+                self, "选择视频", str(ROOT), "视频文件 (*.mp4 *.avi *.mkv *.mov *.flv *.ts);;所有文件 (*)")
+        else:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "选择图片", str(ROOT), "图片文件 (*.jpg *.jpeg *.png *.bmp *.webp);;所有文件 (*)")
+        if path:
+            self.source_edit.setText(path)
+
+    def _collect_cfg(self):
+        model = self.model_edit.text().strip()
+        if not model or not Path(model).is_file():
+            QMessageBox.warning(self, "缺少模型", "请选择有效的模型权重（.pt）。")
+            return None
+        kind = self.kind_combo.currentData()
+        raw = self.source_edit.text().strip()
+        if kind == "camera":
+            if not raw.isdigit():
+                QMessageBox.warning(self, "参数错误", "USB 摄像头请输入摄像头序号，例如 0。")
+                return None
+            source = int(raw)
+        elif kind == "stream":
+            if not raw.lower().startswith(("rtsp://", "rtmp://", "http://", "https://")):
+                QMessageBox.warning(self, "参数错误", "流地址需以 rtsp:// 或 http:// 开头。")
+                return None
+            source = raw
+        else:
+            if not Path(raw).is_file():
+                QMessageBox.warning(self, "找不到文件", f"输入文件不存在：{raw}")
+                return None
+            source = raw
+        try:
+            imgsz = int(self.imgsz_combo.currentText())
+        except ValueError:
+            QMessageBox.warning(self, "参数错误", "推理尺寸必须是整数。")
+            return None
+        return {
+            "model": model,
+            "kind": kind,
+            "source": source,
+            "conf": self.conf_spin.value(),
+            "iou": self.iou_spin.value(),
+            "imgsz": imgsz,
+            "device": self.device_combo.currentData(),
+            "capture": {
+                "resolution": self.res_combo.currentData() if kind == "camera" else None,
+                "fps": self.fps_spin.value() if kind == "camera" else 0,
+            },
+        }
+
+    def _start(self):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        cfg = self._collect_cfg()
+        if cfg is None:
+            return
+
+        self.preview.clear_image()
+        self.table.setRowCount(0)
+        self._latest_dets = []
+        self._latest_stats = {}
+        self._det_signature = None
+        for card, value, sub in ((self.stat_fps, "—", "等待数据"), (self.stat_count, "—", ""),
+                                 (self.stat_size, "—", ""), (self.stat_infer, "—", "")):
+            card.set_value(value, sub)
+
+        self.worker = InferenceWorker(cfg, self)
+        self.worker.sig_frame.connect(self._on_frame)
+        self.worker.sig_stats.connect(self._on_stats)
+        self.worker.sig_detections.connect(self._on_detections)
+        self.worker.sig_log.connect(self._append_log)
+        self.worker.sig_finished.connect(self._on_finished)
+        self.worker.sig_failed.connect(self._on_failed)
+        self.worker.start()
+        self._apply_state(True)
+        self.statusBar().showMessage(f"验证中：{cfg['source']}")
+
+    def _stop(self):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop()
+            self.statusBar().showMessage("正在停止…")
+
+    def _on_frame(self, image: QImage):
+        self._last_image = image
+        self.preview.set_image(image)
+
+    def _on_stats(self, stats: dict):
+        self._latest_stats = stats
+
+    def _on_detections(self, detections: list):
+        self._latest_dets = detections
+
+    def _on_finished(self, payload: dict):
+        self._apply_state(False)
+        reason = payload.get("reason")
+        text = {"end": "视频验证完成", "image": "图片验证完成", "stopped": "验证已停止"}.get(reason, "验证结束")
+        self._append_log(text, "INFO")
+        self.statusBar().showMessage(text, 10000)
+
+    def _on_failed(self, message: str):
+        self._apply_state(False)
+        lines = [line for line in message.splitlines() if line.strip()]
+        short = lines[-1] if lines else "未知错误"
+        self.statusBar().showMessage(f"验证失败：{short}", 20000)
+        QMessageBox.critical(self, "验证失败", "\n".join(lines[-8:]))
+
+    def _apply_state(self, running: bool):
+        self.state_chip.setText("验证中" if running else "未运行")
+        self.state_chip.setStyleSheet(
+            f"color:{CYAN}; background:#0e2b33;" if running else f"color:{MUTED}; background:#161d29;"
+        )
+        self.start_btn.setEnabled(not running)
+        self.stop_btn.setEnabled(running)
+        for widget in (self.model_edit, self.kind_combo, self.source_edit, self.browse_source,
+                       self.conf_spin, self.iou_spin, self.imgsz_combo, self.device_combo,
+                       self.res_combo, self.fps_spin):
+            widget.setEnabled(not running)
+        if not running:
+            self._on_kind_changed()
+
+    def _refresh_panels(self):
+        stats = self._latest_stats
+        if stats:
+            self.stat_fps.set_value(f"{stats['fps']:.1f}", "帧 / 秒")
+            self.stat_count.set_value(str(stats["count"]), "当前画面目标数")
+            width, height = stats["size"]
+            self.stat_size.set_value(f"{width}×{height}", "像素")
+            self.stat_infer.set_value(f"{stats['infer_ms']:.1f} ms", "含预处理与后处理")
+
+        detections = self._latest_dets
+        signature = tuple((d["name"], round(d["conf"], 3), tuple(d["xyxy"])) for d in detections[:20])
+        if signature == self._det_signature:
+            return
+        self._det_signature = signature
+        self.table.setRowCount(len(detections))
+        for row, det in enumerate(detections):
+            self.table.setItem(row, 0, QTableWidgetItem(det["name"]))
+            conf_item = QTableWidgetItem(f"{det['conf']:.3f}")
+            conf_item.setForeground(QColor(OK if det["conf"] >= 0.5 else WARN))
+            self.table.setItem(row, 1, conf_item)
+            self.table.setItem(row, 2, QTableWidgetItem(
+                ", ".join(f"{v:.0f}" for v in det["xyxy"])))
+
+    def _snapshot(self):
+        if self._last_image is None:
+            self.statusBar().showMessage("当前没有可保存的画面", 5000)
+            return
+        import cv2
+
+        image = self._last_image.convertToFormat(QImage.Format_RGB888)
+        width, height = image.width(), image.height()
+        buffer = image.constBits()
+        buffer.setsize(image.sizeInBytes())
+        array = np.frombuffer(buffer, np.uint8).reshape(height, image.bytesPerLine())[:, : width * 3]
+        frame = array.reshape(height, width, 3)[:, :, ::-1].copy()
+
+        self.snapshot_dir.mkdir(parents=True, exist_ok=True)
+        path = self.snapshot_dir / f"verify_{time.strftime('%Y%m%d_%H%M%S')}.jpg"
+        cv2.imwrite(str(path), frame)
+        self._append_log(f"截图已保存：{path}", "INFO")
+        self.statusBar().showMessage(f"截图已保存：{path}", 8000)
+
+    def _append_log(self, text: str, level: str = "INFO"):
+        self.statusBar().showMessage(text, 8000)
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop()
+            self.worker.wait(5000)
+        event.accept()
+
+
+def main():
+    if hasattr(Qt, "AA_EnableHighDpiScaling"):
+        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    app = QApplication(sys.argv)
+    app.setStyleSheet(QSS)
+    app.setApplicationName("YOLO26 Suite")
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    main()
