@@ -1024,6 +1024,12 @@ class MainWindow(QMainWindow):
         on_language_change(self._retranslate)
         self._init_tray()
 
+        # GPU 监控：只在启动时建立一次
+        self.gpu_timer = QTimer(self)
+        self.gpu_timer.timeout.connect(self._refresh_gpu)
+        self.gpu_timer.start(2500)
+        self._refresh_gpu()
+
         # 后台拉取官方权重列表，成功后刷新模型下拉框
         self._catalog_worker = WeightCatalogWorker(self)
         self._catalog_worker.sig_ready.connect(self._on_catalog_ready)
@@ -1036,11 +1042,6 @@ class MainWindow(QMainWindow):
         self._refresh_dataset_info()
         if is_translation_of(self.statusBar().currentMessage(), "status.ready"):
             self.statusBar().showMessage(tr("status.ready"))
-
-        self.gpu_timer = QTimer(self)
-        self.gpu_timer.timeout.connect(self._refresh_gpu)
-        self.gpu_timer.start(2500)
-        self._refresh_gpu()
 
     # -------------------------------------------------------- 界面构建 ----
     def _build_ui(self):
@@ -1383,8 +1384,13 @@ class MainWindow(QMainWindow):
                 if self._remote_models.get(idx) == current or (data and str(data) == current):
                     target = idx
                     break
+        if target < 0 and current and Path(current).is_file():
+            # 官方列表之外的权重（自定义路径）也要保留在列表里并重新选中
+            path = Path(current)
+            size_mb = path.stat().st_size / 1024 / 1024
+            self.model_combo.addItem(f"{path.name}  ·  {size_mb:.0f} MB", str(path))
+            target = self.model_combo.count() - 1
         if target < 0:
-            # 默认选中 yolo26n 检测权重，避免默认落在 pose / 自定义权重上
             for idx in range(self.model_combo.count()):
                 data = self.model_combo.itemData(idx)
                 if data and Path(str(data)).name == "yolo26n.pt":
@@ -1452,11 +1458,14 @@ class MainWindow(QMainWindow):
         current = self.dataset_edit.text().strip()
         start = str(Path(current).parent) if current and Path(current).parent.is_dir() else str(ROOT)
         dialog = DatasetWizard(self, start)
-        if dialog.exec_() != QDialog.Accepted or not dialog.result_path:
+        accepted = dialog.exec_() == QDialog.Accepted
+        result_path = dialog.result_path
+        dialog.deleteLater()
+        if not accepted or not result_path:
             return
-        self.dataset_edit.setText(dialog.result_path)
+        self.dataset_edit.setText(result_path)
         self._refresh_dataset_info()
-        message = tr("wizard.done", path=dialog.result_path)
+        message = tr("wizard.done", path=result_path)
         self._append_log(message, "INFO")
         self.statusBar().showMessage(message, 10000)
 
@@ -1759,12 +1768,10 @@ class MainWindow(QMainWindow):
         if self.isHidden() or not self.isMinimized():
             return
         self.hide()
-        key = "tray.minimized_train" if self._state == "training" else "tray.minimized_idle"
+        key = "tray.minimized_train" if self._state == "running" else "tray.minimized_idle"
         self._tray.showMessage("YOLO26 Suite", tr(key), QSystemTrayIcon.Information, 4000)
 
     def closeEvent(self, event):
-        if self._tray is not None:
-            self._tray.hide()
         if self.worker is not None and self.worker.isRunning():
             answer = QMessageBox.question(
                 self, tr("msg.exit_title"), tr("msg.exit_body"),
@@ -1774,13 +1781,23 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self.worker.request_stop()
-            self.worker.wait(8000)
+            if not self.worker.wait(8000):
+                # 停止要等当前 epoch 收尾，没结束就不关，避免线程被销毁
+                self.statusBar().showMessage(tr("warn.closing_wait"), 8000)
+                event.ignore()
+                return
         if self._download_worker is not None and self._download_worker.isRunning():
-            self._download_worker.wait(5000)
+            if not self._download_worker.wait(5000):
+                self.statusBar().showMessage(tr("warn.closing_wait"), 8000)
+                event.ignore()
+                return
         if self._catalog_worker is not None and self._catalog_worker.isRunning():
+            # 只是网络请求，来不及结束也不影响退出
             self._catalog_worker.wait(3000)
         if self.verify_window is not None:
             self.verify_window.close()
+        if self._tray is not None:
+            self._tray.hide()
         event.accept()
 
 
@@ -1925,6 +1942,7 @@ class InferenceWorker(QThread):
     def run(self):
         import cv2
 
+        cap = None
         try:
             from ultralytics import YOLO
 
@@ -1964,6 +1982,8 @@ class InferenceWorker(QThread):
             cap.release()
             self.sig_finished.emit({"reason": reason or "stopped"})
         except Exception:
+            if cap is not None:
+                cap.release()
             self.sig_failed.emit(traceback.format_exc())
 
 

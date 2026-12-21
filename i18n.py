@@ -591,6 +591,12 @@ STRINGS = {
         "ja": "取得失敗",
         "ko": "다운로드 실패",
     },
+    "warn.closing_wait": {
+        "zh": "后台任务仍在运行，请稍候再关闭窗口",
+        "en": "A background task is still running, please close again in a moment",
+        "ja": "バックグラウンド処理が実行中です。少し待ってから再度閉じてください",
+        "ko": "백그라운드 작업이 실행 중입니다. 잠시 후 다시 닫아 주세요",
+    },
 }
 
 
@@ -758,6 +764,7 @@ STRINGS_MORE = {
         "log.download_done": "Веса загружены: {path}",
         "err.download_failed": "Не удалось скачать веса: {error}",
         "err.download_failed_title": "Ошибка загрузки",
+        "warn.closing_wait": "Фоновая задача ещё выполняется — повторите закрытие чуть позже",
     },
     "es": {
         "main.window_title": "YOLO26 Suite · Consola de entrenamiento",
@@ -921,6 +928,7 @@ STRINGS_MORE = {
         "log.download_done": "Pesos descargados: {path}",
         "err.download_failed": "Fallo al descargar pesos: {error}",
         "err.download_failed_title": "Fallo de descarga",
+        "warn.closing_wait": "Todavía hay una tarea en segundo plano; vuelve a cerrar en un momento",
     },
     "fr": {
         "main.window_title": "YOLO26 Suite · Console d'entraînement",
@@ -1084,6 +1092,7 @@ STRINGS_MORE = {
         "log.download_done": "Poids téléchargés : {path}",
         "err.download_failed": "Échec du téléchargement des poids : {error}",
         "err.download_failed_title": "Échec du téléchargement",
+        "warn.closing_wait": "Une tâche en arrière-plan est en cours ; réessayez de fermer dans un instant",
     },
     "de": {
         "main.window_title": "YOLO26 Suite · Trainingskonsole",
@@ -1247,6 +1256,7 @@ STRINGS_MORE = {
         "log.download_done": "Gewichte geladen: {path}",
         "err.download_failed": "Gewichte konnten nicht geladen werden: {error}",
         "err.download_failed_title": "Download fehlgeschlagen",
+        "warn.closing_wait": "Eine Hintergrundaufgabe läuft noch – bitte gleich erneut schließen",
     },
     "it": {
         "main.window_title": "YOLO26 Suite · Console di addestramento",
@@ -1410,6 +1420,7 @@ STRINGS_MORE = {
         "log.download_done": "Pesi scaricati: {path}",
         "err.download_failed": "Download dei pesi non riuscito: {error}",
         "err.download_failed_title": "Download non riuscito",
+        "warn.closing_wait": "Un'attività in background è ancora in corso: riprova a chiudere tra poco",
     },
 }
 
