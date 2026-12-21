@@ -55,6 +55,17 @@ from PyQt5.QtWidgets import (
 
 import numpy as np
 
+from i18n import (
+    LANGUAGES,
+    bind,
+    current_language,
+    is_translation_of,
+    load_language,
+    on_language_change,
+    set_language,
+    tr,
+)
+
 ROOT = Path(__file__).resolve().parent
 
 # RTSP 走 TCP 传输，减少丢包导致的花屏 / 断流
@@ -122,7 +133,7 @@ def icon_label(name: str, color: str = MUTED, size: int = 16) -> QLabel:
 
 # ------------------------------------------------------------- 全局样式 ----
 QSS = f"""
-* {{ font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; }}
+* {{ font-family: "Microsoft YaHei UI", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Malgun Gothic", sans-serif; }}
 QMainWindow, QWidget#Root {{ background: {BG}; }}
 QWidget#LeftPanel {{ background: transparent; }}
 QScrollArea {{ background: transparent; border: none; }}
@@ -248,7 +259,7 @@ QToolTip {{ background: #131a24; color: {TEXT}; border: 1px solid #273140; paddi
 class StatCard(QFrame):
     """指标卡：标题 + 大号数值 + 小字说明。"""
 
-    def __init__(self, title: str, icon_name: str, parent=None):
+    def __init__(self, title_key: str, icon_name: str, parent=None):
         super().__init__(parent)
         self.setObjectName("Card")
         self.setMinimumHeight(88)
@@ -259,9 +270,10 @@ class StatCard(QFrame):
         head = QHBoxLayout()
         head.setSpacing(7)
         head.addWidget(icon_label(icon_name, MUTED, 14))
-        title_label = QLabel(title)
-        title_label.setObjectName("StatTitle")
-        head.addWidget(title_label)
+        self.title_label = QLabel()
+        self.title_label.setObjectName("StatTitle")
+        bind(self.title_label, title_key)
+        head.addWidget(self.title_label)
         head.addStretch(1)
         layout.addLayout(head)
 
@@ -287,6 +299,8 @@ class ChartWidget(QWidget):
         self.setMinimumHeight(180)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self._series = []
+        # 语言切换后重绘，刷新“等待训练数据”等提示文字
+        on_language_change(self.update)
 
     def configure(self, spec):
         """spec: [(名称, 颜色)]"""
@@ -365,7 +379,7 @@ class ChartWidget(QWidget):
             painter.setPen(QColor(DIM))
             font.setPointSize(9)
             painter.setFont(font)
-            painter.drawText(plot, Qt.AlignCenter, "等待训练数据…")
+            painter.drawText(plot, Qt.AlignCenter, tr("chart.waiting"))
 
         # 图例
         legend_x = plot.left() + 6
@@ -381,8 +395,8 @@ class ChartWidget(QWidget):
             legend_x += 16 + painter.fontMetrics().width(item["name"])
 
 
-def make_card(title: str, icon_name: str):
-    """创建带标题的卡片，返回 (卡片, 内容布局)。"""
+def make_card(title_key: str, icon_name: str):
+    """创建带标题的卡片，返回 (卡片, 内容布局)。标题按翻译键绑定。"""
     card = QFrame()
     card.setObjectName("Card")
     outer = QVBoxLayout(card)
@@ -392,8 +406,9 @@ def make_card(title: str, icon_name: str):
     head = QHBoxLayout()
     head.setSpacing(8)
     head.addWidget(icon_label(icon_name, ACCENT, 15))
-    title_label = QLabel(title)
+    title_label = QLabel()
     title_label.setObjectName("CardTitle")
+    bind(title_label, title_key)
     head.addWidget(title_label)
     head.addStretch(1)
     outer.addLayout(head)
@@ -404,18 +419,45 @@ def make_card(title: str, icon_name: str):
     return card, body
 
 
-def field_row(text: str, *widgets, label_width: int = 62):
+def field_row(text_key: str, *widgets, label_width: int = 80):
     row = QWidget()
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
-    label = QLabel(text)
+    label = QLabel()
     label.setObjectName("Muted")
     label.setFixedWidth(label_width)
+    bind(label, text_key)
     layout.addWidget(label)
     for widget in widgets:
         layout.addWidget(widget, 1)
     return row
+
+
+class LanguageSelector(QComboBox):
+    """语言选择下拉框：切换后持久化并即时刷新所有窗口文字。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedWidth(112)
+        for code, name in LANGUAGES:
+            self.addItem(name, code)
+        bind(self, "lang.tooltip", "tooltip")
+        self.setCurrentIndex(max(self.findData(current_language()), 0))
+        self.currentIndexChanged.connect(self._on_changed)
+        on_language_change(self._sync)
+
+    def _on_changed(self):
+        code = self.currentData()
+        if code and code != current_language():
+            set_language(code)
+
+    def _sync(self):
+        index = self.findData(current_language())
+        if index >= 0 and index != self.currentIndex():
+            self.blockSignals(True)
+            self.setCurrentIndex(index)
+            self.blockSignals(False)
 
 
 # ------------------------------------------------------- 日志 -> Qt 桥接 ----
@@ -522,7 +564,7 @@ class TrainWorker(QThread):
         try:
             from ultralytics import YOLO
 
-            self.sig_log.emit(f"加载权重：{self.cfg['model']}", "INFO")
+            self.sig_log.emit(tr("log.load_weights", path=self.cfg["model"]), "INFO")
             model = YOLO(self.cfg["model"])
             model.add_callback("on_train_start", self._on_train_start)
             model.add_callback("on_train_epoch_start", self._on_train_epoch_start)
@@ -611,21 +653,21 @@ def dataset_summary(yaml_path: Path):
             return total
 
         train_n, val_n = count_images("train"), count_images("val")
-        parts = [f"类别 {len(names)}"]
+        parts = [tr("info.classes", count=len(names))]
         if train_n is not None:
-            parts.append(f"训练 {train_n} 张")
+            parts.append(tr("info.train_images", count=train_n))
         if val_n is not None:
-            parts.append(f"验证 {val_n} 张")
+            parts.append(tr("info.val_images", count=val_n))
         return len(names), " · ".join(parts)
     except Exception as exc:
-        return None, f"数据集解析失败：{exc}"
+        return None, tr("info.dataset_error", error=exc)
 
 
 # ------------------------------------------------------------ 主界面 ----
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("YOLO26 Suite · 训练控制台")
+        bind(self, "main.window_title", "window_title")
         self.setWindowIcon(svg_icon("logo", ACCENT, 64))
         self.resize(1440, 900)
         self.setMinimumSize(1180, 740)
@@ -638,9 +680,18 @@ class MainWindow(QMainWindow):
         }
         self.total_epochs = 0
         self.last_epoch_done = 0
+        self._state = "idle"
 
         self._build_ui()
         self._apply_state("idle")
+        on_language_change(self._retranslate)
+
+    def _retranslate(self):
+        """语言切换后刷新非绑定文字：状态标签、数据集摘要、空闲状态栏。"""
+        self._apply_state(self._state)
+        self._refresh_dataset_info()
+        if is_translation_of(self.statusBar().currentMessage(), "status.ready"):
+            self.statusBar().showMessage(tr("status.ready"))
 
         self.gpu_timer = QTimer(self)
         self.gpu_timer.timeout.connect(self._refresh_gpu)
@@ -664,7 +715,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self._build_right_panel(), 1)
         outer.addLayout(body, 1)
 
-        self.statusBar().showMessage("就绪")
+        self.statusBar().showMessage(tr("status.ready"))
 
     def _build_header(self):
         header = QWidget()
@@ -681,18 +732,21 @@ class MainWindow(QMainWindow):
         titles.setSpacing(1)
         title = QLabel("YOLO26 Suite")
         title.setObjectName("Title")
-        subtitle = QLabel("训练 · 验证 · 实时推理一体工作台 | Ultralytics 本地 GPU")
+        subtitle = QLabel()
         subtitle.setObjectName("SubTitle")
+        bind(subtitle, "main.subtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
         layout.addLayout(titles)
         layout.addStretch(1)
 
-        self.gpu_chip = QLabel("GPU 检测中…")
+        self.gpu_chip = QLabel(tr("gpu.detecting"))
         self.gpu_chip.setObjectName("Chip")
         layout.addWidget(self.gpu_chip)
 
-        self.status_pill = QLabel("就绪")
+        layout.addWidget(LanguageSelector())
+
+        self.status_pill = QLabel(tr("status.ready"))
         self.status_pill.setObjectName("Pill")
         layout.addWidget(self.status_pill)
         return header
@@ -706,19 +760,19 @@ class MainWindow(QMainWindow):
         layout.setSpacing(12)
 
         # ---- 数据与模型 ----
-        card, body = make_card("数据与模型", "layers")
+        card, body = make_card("card.data_model", "layers")
 
         self.dataset_edit = QLineEdit()
-        self.dataset_edit.setPlaceholderText("选择 data.yaml")
+        bind(self.dataset_edit, "ph.data_yaml", "placeholder")
         browse_dataset = QPushButton()
         browse_dataset.setObjectName("IconOnly")
         browse_dataset.setIcon(svg_icon("folder", MUTED, 17))
         browse_dataset.setFixedSize(32, 32)
-        browse_dataset.setToolTip("浏览数据集 yaml")
+        bind(browse_dataset, "tip.browse_dataset", "tooltip")
         browse_dataset.clicked.connect(self._pick_dataset)
-        body.addWidget(field_row("数据集", self.dataset_edit, browse_dataset))
+        body.addWidget(field_row("field.dataset", self.dataset_edit, browse_dataset))
 
-        self.dataset_info = QLabel("尚未选择数据集")
+        self.dataset_info = QLabel(tr("info.no_dataset"))
         self.dataset_info.setObjectName("StatSub")
         self.dataset_info.setWordWrap(True)
         body.addWidget(self.dataset_info)
@@ -729,23 +783,23 @@ class MainWindow(QMainWindow):
         browse_model.setObjectName("IconOnly")
         browse_model.setIcon(svg_icon("file", MUTED, 17))
         browse_model.setFixedSize(32, 32)
-        browse_model.setToolTip("选择自定义权重")
+        bind(browse_model, "tip.pick_model", "tooltip")
         browse_model.clicked.connect(self._pick_model)
-        body.addWidget(field_row("模型", self.model_combo, browse_model))
+        body.addWidget(field_row("field.model", self.model_combo, browse_model))
 
         self.outdir_edit = QLineEdit(str(ROOT / "runs" / "train"))
         browse_outdir = QPushButton()
         browse_outdir.setObjectName("IconOnly")
         browse_outdir.setIcon(svg_icon("folder", MUTED, 17))
         browse_outdir.setFixedSize(32, 32)
-        browse_outdir.setToolTip("选择输出目录")
+        bind(browse_outdir, "tip.pick_outdir", "tooltip")
         browse_outdir.clicked.connect(self._pick_outdir)
-        body.addWidget(field_row("输出目录", self.outdir_edit, browse_outdir))
+        body.addWidget(field_row("field.outdir", self.outdir_edit, browse_outdir))
 
         layout.addWidget(card)
 
         # ---- 训练参数 ----
-        card, body = make_card("训练参数", "target")
+        card, body = make_card("card.train_params", "target")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(9)
@@ -763,7 +817,7 @@ class MainWindow(QMainWindow):
         self.batch_spin = QSpinBox()
         self.batch_spin.setRange(-1, 512)
         self.batch_spin.setValue(16)
-        self.batch_spin.setToolTip("-1 表示自动选择 batch（需 GPU）")
+        bind(self.batch_spin, "tip.batch_auto", "tooltip")
 
         self.device_combo = QComboBox()
         gpu_count = query_gpu_count()
@@ -790,46 +844,53 @@ class MainWindow(QMainWindow):
         self.patience_spin.setValue(100)
 
         fields = [
-            ("轮数", self.epochs_spin), ("尺寸", self.imgsz_combo),
-            ("批大小", self.batch_spin), ("设备", self.device_combo),
-            ("线程", self.workers_spin), ("优化器", self.optimizer_combo),
-            ("学习率", self.lr0_spin), ("早停", self.patience_spin),
+            ("field.epochs", self.epochs_spin), ("field.imgsz", self.imgsz_combo),
+            ("field.batch", self.batch_spin), ("field.device", self.device_combo),
+            ("field.workers", self.workers_spin), ("field.optimizer", self.optimizer_combo),
+            ("field.lr0", self.lr0_spin), ("field.patience", self.patience_spin),
         ]
         for idx, (label, widget) in enumerate(fields):
             cell = QWidget()
             cell_layout = QVBoxLayout(cell)
             cell_layout.setContentsMargins(0, 0, 0, 0)
             cell_layout.setSpacing(4)
-            caption = QLabel(label)
+            caption = QLabel()
             caption.setObjectName("Muted")
+            bind(caption, label)
             cell_layout.addWidget(caption)
             cell_layout.addWidget(widget)
             grid.addWidget(cell, idx // 2, idx % 2)
         body.addLayout(grid)
 
-        checks = QHBoxLayout()
-        checks.setSpacing(16)
-        self.cache_check = QCheckBox("缓存数据")
-        self.amp_check = QCheckBox("混合精度")
+        checks = QGridLayout()
+        checks.setHorizontalSpacing(16)
+        checks.setVerticalSpacing(6)
+        self.cache_check = QCheckBox()
+        bind(self.cache_check, "chk.cache")
+        self.amp_check = QCheckBox()
+        bind(self.amp_check, "chk.amp")
         self.amp_check.setChecked(True)
-        self.plots_check = QCheckBox("生成图表")
+        self.plots_check = QCheckBox()
+        bind(self.plots_check, "chk.plots")
         self.plots_check.setChecked(True)
-        self.resume_check = QCheckBox("断点续训")
-        for box in (self.cache_check, self.amp_check, self.plots_check, self.resume_check):
-            checks.addWidget(box)
-        checks.addStretch(1)
+        self.resume_check = QCheckBox()
+        bind(self.resume_check, "chk.resume")
+        for idx, box in enumerate((self.cache_check, self.amp_check, self.plots_check, self.resume_check)):
+            checks.addWidget(box, idx // 2, idx % 2)
         body.addLayout(checks)
         layout.addWidget(card)
 
         # ---- 操作 ----
-        card, body = make_card("操作", "play")
-        self.start_btn = QPushButton("  开始训练")
+        card, body = make_card("card.actions", "play")
+        self.start_btn = QPushButton()
+        bind(self.start_btn, "btn.start_train", prefix="  ")
         self.start_btn.setObjectName("Primary")
         self.start_btn.setIcon(svg_icon("play", "#ffffff", 16))
         self.start_btn.setMinimumHeight(38)
         self.start_btn.clicked.connect(self._start_training)
 
-        self.stop_btn = QPushButton("  停止训练")
+        self.stop_btn = QPushButton()
+        bind(self.stop_btn, "btn.stop_train", prefix="  ")
         self.stop_btn.setObjectName("Danger")
         self.stop_btn.setIcon(svg_icon("stop", "#ffffff", 15))
         self.stop_btn.setMinimumHeight(38)
@@ -841,14 +902,16 @@ class MainWindow(QMainWindow):
         buttons.addWidget(self.stop_btn, 1)
         body.addLayout(buttons)
 
-        self.open_btn = QPushButton("  打开结果目录")
+        self.open_btn = QPushButton()
+        bind(self.open_btn, "btn.open_outdir", prefix="  ")
         self.open_btn.setObjectName("Ghost")
         self.open_btn.setIcon(svg_icon("folder", MUTED, 15))
         self.open_btn.setMinimumHeight(34)
         self.open_btn.clicked.connect(self._open_outdir)
         body.addWidget(self.open_btn)
 
-        self.verify_btn = QPushButton("  验证模型（图片 / 视频 / RTSP / 摄像头）")
+        self.verify_btn = QPushButton()
+        bind(self.verify_btn, "btn.open_verify", prefix="  ")
         self.verify_btn.setObjectName("Ghost")
         self.verify_btn.setIcon(svg_icon("target", MUTED, 15))
         self.verify_btn.setMinimumHeight(34)
@@ -874,10 +937,10 @@ class MainWindow(QMainWindow):
         # 指标卡
         stats = QHBoxLayout()
         stats.setSpacing(12)
-        self.stat_epoch = StatCard("当前 Epoch", "layers")
-        self.stat_progress = StatCard("训练进度", "chart")
-        self.stat_map = StatCard("mAP50", "target")
-        self.stat_gpu = StatCard("显存占用", "chip")
+        self.stat_epoch = StatCard("stat.epoch", "layers")
+        self.stat_progress = StatCard("stat.train_progress", "chart")
+        self.stat_map = StatCard("stat.map50", "target")
+        self.stat_gpu = StatCard("stat.vram", "chip")
         for card in (self.stat_epoch, self.stat_progress, self.stat_map, self.stat_gpu):
             stats.addWidget(card, 1)
         layout.addLayout(stats)
@@ -891,13 +954,13 @@ class MainWindow(QMainWindow):
         charts = QHBoxLayout()
         charts.setSpacing(12)
 
-        card, body = make_card("损失曲线", "chart")
+        card, body = make_card("card.loss_curve", "chart")
         self.loss_chart = ChartWidget()
         self.loss_chart.configure([("box_loss", "#60a5fa"), ("cls_loss", CYAN), ("dfl_loss", "#a78bfa")])
         body.addWidget(self.loss_chart)
         charts.addWidget(card, 1)
 
-        card, body = make_card("精度曲线", "target")
+        card, body = make_card("card.map_curve", "target")
         self.map_chart = ChartWidget()
         self.map_chart.configure([("mAP50", OK), ("mAP50-95", WARN)])
         body.addWidget(self.map_chart)
@@ -905,17 +968,18 @@ class MainWindow(QMainWindow):
         layout.addLayout(charts, 3)
 
         # 日志
-        card, body = make_card("训练日志", "terminal")
+        card, body = make_card("card.train_log", "terminal")
         tools = QHBoxLayout()
         tools.addStretch(1)
-        self.autoscroll_check = QCheckBox("自动滚动")
+        self.autoscroll_check = QCheckBox()
+        bind(self.autoscroll_check, "chk.autoscroll")
         self.autoscroll_check.setChecked(True)
         tools.addWidget(self.autoscroll_check)
         clear_btn = QPushButton()
         clear_btn.setObjectName("IconOnly")
         clear_btn.setIcon(svg_icon("broom", MUTED, 16))
         clear_btn.setFixedSize(30, 28)
-        clear_btn.setToolTip("清空日志")
+        bind(clear_btn, "tip.clear_log", "tooltip")
         clear_btn.clicked.connect(lambda: self.console.clear())
         tools.addWidget(clear_btn)
         body.insertLayout(0, tools)
@@ -925,7 +989,7 @@ class MainWindow(QMainWindow):
         self.console.setReadOnly(True)
         self.console.setMaximumBlockCount(6000)
         self.console.setMinimumHeight(220)
-        self.console.setPlaceholderText("训练日志将实时显示在这里…")
+        bind(self.console, "ph.log_console", "placeholder")
         body.addWidget(self.console, 1)
         layout.addWidget(card, 4)
         return panel
@@ -946,10 +1010,18 @@ class MainWindow(QMainWindow):
                 break
 
     def _pick_dataset(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择数据集配置", str(ROOT), "数据集配置 (*.yaml *.yml)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("dlg.dataset"), str(ROOT), tr("flt.dataset"))
         if not path:
             return
         self.dataset_edit.setText(path)
+        self._refresh_dataset_info()
+
+    def _refresh_dataset_info(self):
+        path = self.dataset_edit.text().strip()
+        if not path or not Path(path).is_file():
+            self.dataset_info.setText(tr("info.no_dataset"))
+            self.dataset_info.setStyleSheet(f"color:{MUTED};")
+            return
         count, text = dataset_summary(Path(path))
         self.dataset_info.setText(text)
         if count is None:
@@ -960,7 +1032,7 @@ class MainWindow(QMainWindow):
             self.dataset_info.setStyleSheet(f"color:{MUTED};")
 
     def _pick_model(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择模型权重", str(ROOT / "weights"), "PyTorch 权重 (*.pt)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("dlg.model"), str(ROOT / "weights"), tr("flt.pt"))
         if not path:
             return
         name = Path(path).name
@@ -969,7 +1041,7 @@ class MainWindow(QMainWindow):
         self.model_combo.setCurrentIndex(self.model_combo.count() - 1)
 
     def _pick_outdir(self):
-        path = QFileDialog.getExistingDirectory(self, "选择输出目录", self.outdir_edit.text())
+        path = QFileDialog.getExistingDirectory(self, tr("dlg.outdir"), self.outdir_edit.text())
         if path:
             self.outdir_edit.setText(path)
 
@@ -980,7 +1052,7 @@ class MainWindow(QMainWindow):
         if folder.exists():
             os.startfile(str(folder)) if os.name == "nt" else None
         else:
-            self.statusBar().showMessage(f"目录不存在：{folder}", 5000)
+            self.statusBar().showMessage(tr("msg.dir_missing", path=folder), 5000)
 
     def _open_verify(self):
         """打开验证窗口，默认使用本次训练产出的 best.pt。"""
@@ -1003,17 +1075,17 @@ class MainWindow(QMainWindow):
     def _collect_args(self):
         dataset = self.dataset_edit.text().strip()
         if not dataset or not Path(dataset).is_file():
-            QMessageBox.warning(self, "缺少数据集", "请先选择有效的数据集 yaml 文件。")
+            QMessageBox.warning(self, tr("msg.no_dataset_title"), tr("msg.no_dataset_body"))
             return None
         model_path = self.model_combo.currentData()
         if not model_path:
-            QMessageBox.warning(self, "缺少模型", "请选择预训练模型权重。")
+            QMessageBox.warning(self, tr("msg.no_model_title"), tr("msg.no_train_model"))
             return None
         outdir = self.outdir_edit.text().strip() or str(ROOT / "runs" / "train")
         try:
             imgsz = int(self.imgsz_combo.currentText())
         except ValueError:
-            QMessageBox.warning(self, "参数错误", "推理尺寸必须是整数。")
+            QMessageBox.warning(self, tr("msg.param_title"), tr("msg.imgsz_int"))
             return None
 
         name = time.strftime("train_%Y%m%d_%H%M%S")
@@ -1051,12 +1123,12 @@ class MainWindow(QMainWindow):
         self.map_chart.clear()
         self.progress_bar.setValue(0)
         self.stat_epoch.set_value("—", )
-        self.stat_map.set_value("—", "mAP50-95：—")
+        self.stat_map.set_value("—", tr("sub.map5095", value="—"))
         self.total_epochs = 0
         self.last_epoch_done = 0
         self._apply_state("running")
-        self._append_log(f"开始训练：{cfg['model']}", "INFO")
-        self._append_log("参数：" + ", ".join(f"{k}={v}" for k, v in cfg["args"].items()), "INFO")
+        self._append_log(tr("log.train_start", model=cfg["model"]), "INFO")
+        self._append_log(tr("log.params", params=", ".join(f"{k}={v}" for k, v in cfg["args"].items())), "INFO")
 
         self.worker = TrainWorker(cfg, self)
         self.worker.sig_log.connect(self._append_log)
@@ -1066,25 +1138,26 @@ class MainWindow(QMainWindow):
         self.worker.sig_finished.connect(self._on_finished)
         self.worker.sig_failed.connect(self._on_failed)
         self.worker.start()
-        self.statusBar().showMessage("训练已启动")
+        self.statusBar().showMessage(tr("msg.training_started"))
 
     def _stop_training(self):
         if self.worker is None or not self.worker.isRunning():
             return
         self.worker.request_stop()
-        self._append_log("已请求停止，将在当前 epoch 结束后终止训练", "WARNING")
-        self.statusBar().showMessage("正在停止训练…")
+        self._append_log(tr("log.stop_requested"), "WARNING")
+        self.statusBar().showMessage(tr("msg.stopping"))
 
     def _on_started(self, payload: dict):
         self.total_epochs = payload.get("epochs", 0)
         self.stat_epoch.set_value(f"1 / {self.total_epochs}" if self.total_epochs else "—",
-                                  f"类别 {payload.get('nc', 0)} · 训练图 {payload.get('train_images', 0)}")
-        self._append_log(f"设备 {payload.get('device')} · 共 {self.total_epochs} 轮", "INFO")
+                                  tr("sub.dataset_brief", nc=payload.get("nc", 0),
+                                     images=payload.get("train_images", 0)))
+        self._append_log(tr("log.device_epochs", device=payload.get("device"), epochs=self.total_epochs), "INFO")
 
     def _on_progress(self, current: int, total: int):
         percent = int(current / total * 100) if total else 0
         self.progress_bar.setValue(percent)
-        self.stat_progress.set_value(f"{percent}%", f"{current} / {total} 批次")
+        self.stat_progress.set_value(f"{percent}%", tr("sub.batches", current=current, total=total))
 
     def _on_epoch(self, payload: dict):
         epoch, epochs = payload["epoch"], payload["epochs"]
@@ -1093,8 +1166,9 @@ class MainWindow(QMainWindow):
 
         map50 = metrics.get("mAP50(B)") or metrics.get("mAP50(M)") or metrics.get("top1_acc") or 0.0
         map5095 = metrics.get("mAP50-95(B)") or metrics.get("mAP50-95(M)") or metrics.get("top5_acc") or 0.0
-        self.stat_epoch.set_value(f"{epoch} / {epochs}", f"单轮耗时 {payload.get('epoch_time', 0):.1f}s")
-        self.stat_map.set_value(f"{map50:.3f}", f"mAP50-95：{map5095:.3f}")
+        self.stat_epoch.set_value(f"{epoch} / {epochs}",
+                                  tr("sub.epoch_time", value=f"{payload.get('epoch_time', 0):.1f}"))
+        self.stat_map.set_value(f"{map50:.3f}", tr("sub.map5095", value=f"{map5095:.3f}"))
 
         # ultralytics 在训练结束后会用 best.pt 再做一次最终验证并重复触发回调，这里按 epoch 覆盖而不是追加
         values = {
@@ -1117,9 +1191,9 @@ class MainWindow(QMainWindow):
 
         if not replace_last:
             self._append_log(
-                f"第 {epoch}/{epochs} 轮完成 · box={loss.get('box_loss', 0):.4f} "
-                f"cls={loss.get('cls_loss', 0):.4f} dfl={loss.get('dfl_loss', 0):.4f} "
-                f"mAP50={map50:.4f} mAP50-95={map5095:.4f}",
+                tr("log.epoch_done", epoch=epoch, epochs=epochs,
+                   box=f"{loss.get('box_loss', 0):.4f}", cls=f"{loss.get('cls_loss', 0):.4f}",
+                   dfl=f"{loss.get('dfl_loss', 0):.4f}", map50=f"{map50:.4f}", map5095=f"{map5095:.4f}"),
                 "INFO",
             )
 
@@ -1129,24 +1203,25 @@ class MainWindow(QMainWindow):
         if finished_all:
             self.progress_bar.setValue(100)
         self.last_save_dir = payload.get("save_dir", "")
-        self._append_log("训练完成" if finished_all else "训练已提前停止", "INFO")
+        self._append_log(tr("msg.train_done") if finished_all else tr("msg.train_stopped_early"), "INFO")
         if payload.get("best"):
-            self._append_log(f"最佳权重：{payload['best']}", "INFO")
-        message = "训练完成" if finished_all else "训练已停止"
-        self.statusBar().showMessage(f"{message}，结果目录：{self.last_save_dir}", 15000)
+            self._append_log(tr("log.best_weight", path=payload["best"]), "INFO")
+        message = tr("msg.train_done") if finished_all else tr("msg.verify_stopped")
+        self.statusBar().showMessage(tr("msg.done_with_dir", message=message, path=self.last_save_dir), 15000)
 
     def _on_failed(self, message: str):
         self._apply_state("error")
         for line in message.splitlines():
             self._append_log(line, "ERROR")
-        self.statusBar().showMessage("训练失败，请查看日志", 15000)
+        self.statusBar().showMessage(tr("msg.train_failed"), 15000)
 
     def _apply_state(self, state: str):
+        self._state = state
         styles = {
-            "idle": ("就绪", f"color:{MUTED}; background:#161d29;"),
-            "running": ("训练中", f"color:{CYAN}; background:#0e2b33;"),
-            "done": ("已完成", f"color:{OK}; background:#0f2b1b;"),
-            "error": ("异常", f"color:{DANGER}; background:#2c1418;"),
+            "idle": (tr("status.ready"), f"color:{MUTED}; background:#161d29;"),
+            "running": (tr("status.training"), f"color:{CYAN}; background:#0e2b33;"),
+            "done": (tr("status.done"), f"color:{OK}; background:#0f2b1b;"),
+            "error": (tr("status.error"), f"color:{DANGER}; background:#2c1418;"),
         }
         text, style = styles.get(state, styles["idle"])
         self.status_pill.setText(text)
@@ -1172,20 +1247,20 @@ class MainWindow(QMainWindow):
     def _refresh_gpu(self):
         info = query_gpu()
         if not info:
-            self.gpu_chip.setText("未检测到 NVIDIA GPU")
-            self.stat_gpu.set_value("—", "CPU 训练模式")
+            self.gpu_chip.setText(tr("gpu.none"))
+            self.stat_gpu.set_value("—", tr("gpu.cpu_mode"))
             return
         short_name = info["name"].replace("NVIDIA GeForce ", "")
         self.gpu_chip.setText(f"{short_name} · {info['total'] / 1024:.0f}GB")
         self.stat_gpu.set_value(
             f"{info['used'] / 1024:.1f} / {info['total'] / 1024:.1f} GB",
-            f"利用率 {info['util']:.0f}%",
+            tr("gpu.util", value=f"{info['util']:.0f}"),
         )
 
     def closeEvent(self, event):
         if self.worker is not None and self.worker.isRunning():
             answer = QMessageBox.question(
-                self, "训练进行中", "训练仍在进行，确定要退出吗？\n退出将请求停止训练。",
+                self, tr("msg.exit_title"), tr("msg.exit_body"),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if answer != QMessageBox.Yes:
@@ -1202,14 +1277,19 @@ class MainWindow(QMainWindow):
 class PreviewLabel(QLabel):
     """等比缩放的检测画面显示区。"""
 
-    def __init__(self, placeholder: str = "选择输入源后点击“开始验证”", parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("Preview")
         self.setAlignment(Qt.AlignCenter)
-        self.setText(placeholder)
+        self._image = None
+        self.setText(tr("ph.preview"))
         self.setMinimumSize(520, 320)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self._image = None
+        on_language_change(self._retranslate)
+
+    def _retranslate(self):
+        if self._image is None:
+            self.setText(tr("ph.preview"))
 
     def set_image(self, image: QImage):
         self._image = image
@@ -1218,7 +1298,7 @@ class PreviewLabel(QLabel):
     def clear_image(self):
         self._image = None
         self.setPixmap(QPixmap())
-        self.setText("选择输入源后点击“开始验证”")
+        self.setText(tr("ph.preview"))
 
     def _rescale(self):
         if self._image is None or self.width() <= 4 or self.height() <= 4:
@@ -1287,7 +1367,7 @@ class InferenceWorker(QThread):
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         actual_fps = cap.get(cv2.CAP_PROP_FPS)
-        self.sig_log.emit(f"摄像头采集：{width}×{height} @ {actual_fps:.0f} fps（驱动实际生效值）", "INFO")
+        self.sig_log.emit(tr("log.capture_info", width=width, height=height, fps=f"{actual_fps:.0f}"), "INFO")
 
     def _predict(self, model, frame):
         start = time.time()
@@ -1337,7 +1417,7 @@ class InferenceWorker(QThread):
         try:
             from ultralytics import YOLO
 
-            self.sig_log.emit(f"加载模型：{self.cfg['model']}", "INFO")
+            self.sig_log.emit(tr("log.load_model", path=self.cfg["model"]), "INFO")
             model = YOLO(self.cfg["model"])
             kind = self.cfg["kind"]
             source = self.cfg["source"]
@@ -1346,14 +1426,14 @@ class InferenceWorker(QThread):
             if kind == "image":
                 frame = cv2.imread(str(source))
                 if frame is None:
-                    raise RuntimeError(f"无法读取图片：{source}")
+                    raise RuntimeError(tr("err.read_image", source=source))
                 self._predict(model, frame)
                 self.sig_finished.emit({"reason": "image"})
                 return
 
             cap = self._open_capture(cv2, kind, source)
             if not cap.isOpened():
-                raise RuntimeError(f"无法打开视频源：{source}")
+                raise RuntimeError(tr("err.open_source", source=source))
 
             reason = None
             while self._run:
@@ -1362,7 +1442,7 @@ class InferenceWorker(QThread):
                     if kind == "video":
                         reason = "end"
                         break
-                    self.sig_log.emit("取帧失败，2 秒后重连…", "WARNING")
+                    self.sig_log.emit(tr("log.reframe_retry"), "WARNING")
                     cap.release()
                     time.sleep(2)
                     if not self._run:
@@ -1382,7 +1462,7 @@ class VerificationWindow(QMainWindow):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("YOLO26 Suite · 模型验证")
+        bind(self, "verify.window_title", "window_title")
         self.setWindowIcon(svg_icon("target", ACCENT, 64))
         self.resize(1260, 840)
         self.setMinimumSize(1060, 720)
@@ -1392,10 +1472,12 @@ class VerificationWindow(QMainWindow):
         self._latest_stats = {}
         self._latest_dets = []
         self._det_signature = None
+        self._running = False
         self.snapshot_dir = ROOT / "runs" / "verify"
 
         self._build_ui()
         self._apply_state(False)
+        on_language_change(self._retranslate)
 
         self.ui_timer = QTimer(self)
         self.ui_timer.timeout.connect(self._refresh_panels)
@@ -1416,7 +1498,7 @@ class VerificationWindow(QMainWindow):
         body.addWidget(self._build_settings())
         body.addWidget(self._build_preview(), 1)
         outer.addLayout(body, 1)
-        self.statusBar().showMessage("就绪")
+        self.statusBar().showMessage(tr("status.ready"))
 
     def _build_header(self):
         header = QWidget()
@@ -1431,16 +1513,20 @@ class VerificationWindow(QMainWindow):
 
         titles = QVBoxLayout()
         titles.setSpacing(1)
-        title = QLabel("模型验证")
+        title = QLabel()
         title.setObjectName("Title")
-        subtitle = QLabel("图片 / 视频文件 / RTSP 流 / USB 摄像头 推理")
+        bind(title, "verify.heading")
+        subtitle = QLabel()
         subtitle.setObjectName("SubTitle")
+        bind(subtitle, "verify.subtitle")
         titles.addWidget(title)
         titles.addWidget(subtitle)
         layout.addLayout(titles)
         layout.addStretch(1)
 
-        self.state_chip = QLabel("未运行")
+        layout.addWidget(LanguageSelector())
+
+        self.state_chip = QLabel(tr("status.idle"))
         self.state_chip.setObjectName("Pill")
         self.state_chip.setStyleSheet(f"color:{MUTED}; background:#161d29;")
         layout.addWidget(self.state_chip)
@@ -1455,41 +1541,40 @@ class VerificationWindow(QMainWindow):
         layout.setSpacing(12)
 
         # 模型
-        card, body = make_card("模型权重", "layers")
+        card, body = make_card("card.weights", "layers")
         self.model_edit = QLineEdit()
-        self.model_edit.setPlaceholderText("选择 .pt 权重（默认使用训练产出的 best.pt）")
+        bind(self.model_edit, "ph.weights", "placeholder")
         browse_model = QPushButton()
         browse_model.setObjectName("IconOnly")
         browse_model.setIcon(svg_icon("file", MUTED, 17))
         browse_model.setFixedSize(32, 32)
         browse_model.clicked.connect(self._pick_model)
-        body.addWidget(field_row("权重", self.model_edit, browse_model))
+        body.addWidget(field_row("field.weights", self.model_edit, browse_model))
         layout.addWidget(card)
 
         # 输入源
-        card, body = make_card("输入源", "camera")
+        card, body = make_card("card.source", "camera")
         self.kind_combo = QComboBox()
-        self.kind_combo.addItem("USB 摄像头", "camera")
-        self.kind_combo.addItem("视频文件", "video")
-        self.kind_combo.addItem("图片文件", "image")
-        self.kind_combo.addItem("RTSP / HTTP 流", "stream")
+        self._kind_keys = ["kind.camera", "kind.video", "kind.image", "kind.stream"]
+        for key, code in zip(self._kind_keys, ("camera", "video", "image", "stream")):
+            self.kind_combo.addItem(tr(key), code)
         self.kind_combo.currentIndexChanged.connect(self._on_kind_changed)
 
         self.source_edit = QLineEdit("0")
-        self.source_edit.setPlaceholderText("摄像头序号，0 为默认摄像头")
+        self.source_edit.setPlaceholderText(tr("ph.camera_index"))
         self.browse_source = QPushButton()
         self.browse_source.setObjectName("IconOnly")
         self.browse_source.setIcon(svg_icon("folder", MUTED, 17))
         self.browse_source.setFixedSize(32, 32)
-        self.browse_source.setToolTip("选择本地文件")
+        bind(self.browse_source, "tip.pick_file", "tooltip")
         self.browse_source.clicked.connect(self._pick_source)
 
-        body.addWidget(field_row("类型", self.kind_combo))
-        body.addWidget(field_row("来源", self.source_edit, self.browse_source))
+        body.addWidget(field_row("field.kind", self.kind_combo))
+        body.addWidget(field_row("field.source", self.source_edit, self.browse_source))
 
         # 摄像头采集参数（仅 USB 摄像头生效）
         self.res_combo = QComboBox()
-        self.res_combo.addItem("相机默认", None)
+        self.res_combo.addItem(tr("capture.default"), None)
         for width, height in ((640, 480), (800, 600), (1280, 720), (1280, 960),
                               (1920, 1080), (2560, 1440), (3840, 2160)):
             self.res_combo.addItem(f"{width} × {height}", (width, height))
@@ -1497,16 +1582,16 @@ class VerificationWindow(QMainWindow):
         self.fps_spin = QSpinBox()
         self.fps_spin.setRange(0, 120)
         self.fps_spin.setValue(0)
-        self.fps_spin.setSpecialValueText("相机默认")
+        self.fps_spin.setSpecialValueText(tr("capture.default"))
         self.fps_spin.setSuffix(" fps")
-        self.fps_spin.setToolTip("仅部分相机驱动支持帧率设置")
+        bind(self.fps_spin, "tip.fps", "tooltip")
 
-        body.addWidget(field_row("分辨率", self.res_combo))
-        body.addWidget(field_row("采集帧率", self.fps_spin))
+        body.addWidget(field_row("field.resolution", self.res_combo))
+        body.addWidget(field_row("field.capture_fps", self.fps_spin))
         layout.addWidget(card)
 
         # 参数
-        card, body = make_card("推理参数", "target")
+        card, body = make_card("card.infer_params", "target")
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(9)
@@ -1534,14 +1619,15 @@ class VerificationWindow(QMainWindow):
             self.device_combo.addItem(f"GPU {idx}", str(idx))
         self.device_combo.addItem("CPU", "cpu")
 
-        for idx, (label, widget) in enumerate([("置信度", self.conf_spin), ("IoU", self.iou_spin),
-                                              ("尺寸", self.imgsz_combo), ("设备", self.device_combo)]):
+        for idx, (label, widget) in enumerate([("field.conf", self.conf_spin), ("field.iou", self.iou_spin),
+                                              ("field.imgsz", self.imgsz_combo), ("field.device", self.device_combo)]):
             cell = QWidget()
             cell_layout = QVBoxLayout(cell)
             cell_layout.setContentsMargins(0, 0, 0, 0)
             cell_layout.setSpacing(4)
-            caption = QLabel(label)
+            caption = QLabel()
             caption.setObjectName("Muted")
+            bind(caption, label)
             cell_layout.addWidget(caption)
             cell_layout.addWidget(widget)
             grid.addWidget(cell, idx // 2, idx % 2)
@@ -1549,14 +1635,16 @@ class VerificationWindow(QMainWindow):
         layout.addWidget(card)
 
         # 操作
-        card, body = make_card("操作", "play")
-        self.start_btn = QPushButton("  开始验证")
+        card, body = make_card("card.actions", "play")
+        self.start_btn = QPushButton()
+        bind(self.start_btn, "btn.start_verify", prefix="  ")
         self.start_btn.setObjectName("Primary")
         self.start_btn.setIcon(svg_icon("play", "#ffffff", 16))
         self.start_btn.setMinimumHeight(38)
         self.start_btn.clicked.connect(self._start)
 
-        self.stop_btn = QPushButton("  停止")
+        self.stop_btn = QPushButton()
+        bind(self.stop_btn, "btn.stop", prefix="  ")
         self.stop_btn.setObjectName("Danger")
         self.stop_btn.setIcon(svg_icon("stop", "#ffffff", 15))
         self.stop_btn.setMinimumHeight(38)
@@ -1568,7 +1656,8 @@ class VerificationWindow(QMainWindow):
         row.addWidget(self.stop_btn, 1)
         body.addLayout(row)
 
-        self.snap_btn = QPushButton("  保存当前画面")
+        self.snap_btn = QPushButton()
+        bind(self.snap_btn, "btn.snapshot", prefix="  ")
         self.snap_btn.setObjectName("Ghost")
         self.snap_btn.setIcon(svg_icon("snapshot", MUTED, 15))
         self.snap_btn.setMinimumHeight(34)
@@ -1592,22 +1681,22 @@ class VerificationWindow(QMainWindow):
 
         stats = QHBoxLayout()
         stats.setSpacing(12)
-        self.stat_fps = StatCard("实时 FPS", "chart")
-        self.stat_count = StatCard("目标数量", "target")
-        self.stat_size = StatCard("画面尺寸", "image")
-        self.stat_infer = StatCard("单帧耗时", "chip")
+        self.stat_fps = StatCard("stat.fps", "chart")
+        self.stat_count = StatCard("stat.count", "target")
+        self.stat_size = StatCard("stat.size", "image")
+        self.stat_infer = StatCard("stat.infer", "chip")
         for card in (self.stat_fps, self.stat_count, self.stat_size, self.stat_infer):
             stats.addWidget(card, 1)
         layout.addLayout(stats)
 
-        card, body = make_card("检测画面", "camera")
+        card, body = make_card("card.preview", "camera")
         self.preview = PreviewLabel()
         body.addWidget(self.preview, 1)
         layout.addWidget(card, 5)
 
-        card, body = make_card("检测结果", "terminal")
+        card, body = make_card("card.detections", "terminal")
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["类别", "置信度", "位置 (x1, y1, x2, y2)"])
+        self.table.setHorizontalHeaderLabels([tr("col.class"), tr("col.conf"), tr("col.bbox")])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -1621,6 +1710,18 @@ class VerificationWindow(QMainWindow):
         return panel
 
     # -------------------------------------------------------- 交互逻辑 ----
+    def _retranslate(self):
+        """语言切换后刷新非绑定文字：下拉项、表头、状态标签。"""
+        for idx, key in enumerate(self._kind_keys):
+            self.kind_combo.setItemText(idx, tr(key))
+        self.res_combo.setItemText(0, tr("capture.default"))
+        self.fps_spin.setSpecialValueText(tr("capture.default"))
+        self.table.setHorizontalHeaderLabels([tr("col.class"), tr("col.conf"), tr("col.bbox")])
+        self._refresh_panels()
+        self._apply_state(self._running)
+        if is_translation_of(self.statusBar().currentMessage(), "status.ready"):
+            self.statusBar().showMessage(tr("status.ready"))
+
     def set_model(self, path: str):
         if path:
             self.model_edit.setText(path)
@@ -1629,7 +1730,7 @@ class VerificationWindow(QMainWindow):
     def _on_kind_changed(self):
         kind = self.kind_combo.currentData()
         if kind == "camera":
-            self.source_edit.setPlaceholderText("摄像头序号，0 为默认摄像头")
+            self.source_edit.setPlaceholderText(tr("ph.camera_index"))
             if not self.source_edit.text().strip().isdigit():
                 self.source_edit.setText("0")
             self.browse_source.setEnabled(False)
@@ -1637,14 +1738,14 @@ class VerificationWindow(QMainWindow):
             self.source_edit.setPlaceholderText("rtsp://user:pwd@ip:554/Streaming/Channels/101")
             self.browse_source.setEnabled(False)
         else:
-            self.source_edit.setPlaceholderText("选择本地视频文件" if kind == "video" else "选择本地图片")
+            self.source_edit.setPlaceholderText(tr("ph.video") if kind == "video" else tr("ph.image"))
             self.browse_source.setEnabled(True)
         is_camera = kind == "camera"
         self.res_combo.setEnabled(is_camera)
         self.fps_spin.setEnabled(is_camera)
 
     def _pick_model(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择模型权重", str(ROOT / "weights"), "PyTorch 权重 (*.pt)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("dlg.model"), str(ROOT / "weights"), tr("flt.pt"))
         if path:
             self.model_edit.setText(path)
 
@@ -1652,39 +1753,39 @@ class VerificationWindow(QMainWindow):
         kind = self.kind_combo.currentData()
         if kind == "video":
             path, _ = QFileDialog.getOpenFileName(
-                self, "选择视频", str(ROOT), "视频文件 (*.mp4 *.avi *.mkv *.mov *.flv *.ts);;所有文件 (*)")
+                self, tr("dlg.video"), str(ROOT), tr("flt.video"))
         else:
             path, _ = QFileDialog.getOpenFileName(
-                self, "选择图片", str(ROOT), "图片文件 (*.jpg *.jpeg *.png *.bmp *.webp);;所有文件 (*)")
+                self, tr("dlg.image"), str(ROOT), tr("flt.image"))
         if path:
             self.source_edit.setText(path)
 
     def _collect_cfg(self):
         model = self.model_edit.text().strip()
         if not model or not Path(model).is_file():
-            QMessageBox.warning(self, "缺少模型", "请选择有效的模型权重（.pt）。")
+            QMessageBox.warning(self, tr("msg.no_model_title"), tr("msg.no_model_body"))
             return None
         kind = self.kind_combo.currentData()
         raw = self.source_edit.text().strip()
         if kind == "camera":
             if not raw.isdigit():
-                QMessageBox.warning(self, "参数错误", "USB 摄像头请输入摄像头序号，例如 0。")
+                QMessageBox.warning(self, tr("msg.param_title"), tr("msg.camera_index"))
                 return None
             source = int(raw)
         elif kind == "stream":
             if not raw.lower().startswith(("rtsp://", "rtmp://", "http://", "https://")):
-                QMessageBox.warning(self, "参数错误", "流地址需以 rtsp:// 或 http:// 开头。")
+                QMessageBox.warning(self, tr("msg.param_title"), tr("msg.stream_url"))
                 return None
             source = raw
         else:
             if not Path(raw).is_file():
-                QMessageBox.warning(self, "找不到文件", f"输入文件不存在：{raw}")
+                QMessageBox.warning(self, tr("msg.file_missing_title"), tr("msg.file_missing_body", path=raw))
                 return None
             source = raw
         try:
             imgsz = int(self.imgsz_combo.currentText())
         except ValueError:
-            QMessageBox.warning(self, "参数错误", "推理尺寸必须是整数。")
+            QMessageBox.warning(self, tr("msg.param_title"), tr("msg.imgsz_int"))
             return None
         return {
             "model": model,
@@ -1712,7 +1813,7 @@ class VerificationWindow(QMainWindow):
         self._latest_dets = []
         self._latest_stats = {}
         self._det_signature = None
-        for card, value, sub in ((self.stat_fps, "—", "等待数据"), (self.stat_count, "—", ""),
+        for card, value, sub in ((self.stat_fps, "—", tr("sub.waiting")), (self.stat_count, "—", ""),
                                  (self.stat_size, "—", ""), (self.stat_infer, "—", "")):
             card.set_value(value, sub)
 
@@ -1725,12 +1826,12 @@ class VerificationWindow(QMainWindow):
         self.worker.sig_failed.connect(self._on_failed)
         self.worker.start()
         self._apply_state(True)
-        self.statusBar().showMessage(f"验证中：{cfg['source']}")
+        self.statusBar().showMessage(tr("msg.verifying", source=cfg["source"]))
 
     def _stop(self):
         if self.worker is not None and self.worker.isRunning():
             self.worker.stop()
-            self.statusBar().showMessage("正在停止…")
+            self.statusBar().showMessage(tr("msg.stopping"))
 
     def _on_frame(self, image: QImage):
         self._last_image = image
@@ -1745,19 +1846,21 @@ class VerificationWindow(QMainWindow):
     def _on_finished(self, payload: dict):
         self._apply_state(False)
         reason = payload.get("reason")
-        text = {"end": "视频验证完成", "image": "图片验证完成", "stopped": "验证已停止"}.get(reason, "验证结束")
+        text = {"end": tr("msg.video_done"), "image": tr("msg.image_done"),
+                "stopped": tr("msg.verify_stopped")}.get(reason, tr("msg.verify_end"))
         self._append_log(text, "INFO")
         self.statusBar().showMessage(text, 10000)
 
     def _on_failed(self, message: str):
         self._apply_state(False)
         lines = [line for line in message.splitlines() if line.strip()]
-        short = lines[-1] if lines else "未知错误"
-        self.statusBar().showMessage(f"验证失败：{short}", 20000)
-        QMessageBox.critical(self, "验证失败", "\n".join(lines[-8:]))
+        short = lines[-1] if lines else tr("msg.unknown_error")
+        self.statusBar().showMessage(tr("msg.verify_failed", error=short), 20000)
+        QMessageBox.critical(self, tr("msg.verify_failed_title"), "\n".join(lines[-8:]))
 
     def _apply_state(self, running: bool):
-        self.state_chip.setText("验证中" if running else "未运行")
+        self._running = running
+        self.state_chip.setText(tr("status.verifying") if running else tr("status.idle"))
         self.state_chip.setStyleSheet(
             f"color:{CYAN}; background:#0e2b33;" if running else f"color:{MUTED}; background:#161d29;"
         )
@@ -1773,11 +1876,11 @@ class VerificationWindow(QMainWindow):
     def _refresh_panels(self):
         stats = self._latest_stats
         if stats:
-            self.stat_fps.set_value(f"{stats['fps']:.1f}", "帧 / 秒")
-            self.stat_count.set_value(str(stats["count"]), "当前画面目标数")
+            self.stat_fps.set_value(f"{stats['fps']:.1f}", tr("sub.fps"))
+            self.stat_count.set_value(str(stats["count"]), tr("sub.count"))
             width, height = stats["size"]
-            self.stat_size.set_value(f"{width}×{height}", "像素")
-            self.stat_infer.set_value(f"{stats['infer_ms']:.1f} ms", "含预处理与后处理")
+            self.stat_size.set_value(f"{width}×{height}", tr("sub.pixels"))
+            self.stat_infer.set_value(f"{stats['infer_ms']:.1f} ms", tr("sub.infer_ms"))
 
         detections = self._latest_dets
         signature = tuple((d["name"], round(d["conf"], 3), tuple(d["xyxy"])) for d in detections[:20])
@@ -1795,7 +1898,7 @@ class VerificationWindow(QMainWindow):
 
     def _snapshot(self):
         if self._last_image is None:
-            self.statusBar().showMessage("当前没有可保存的画面", 5000)
+            self.statusBar().showMessage(tr("msg.no_frame"), 5000)
             return
         import cv2
 
@@ -1809,8 +1912,8 @@ class VerificationWindow(QMainWindow):
         self.snapshot_dir.mkdir(parents=True, exist_ok=True)
         path = self.snapshot_dir / f"verify_{time.strftime('%Y%m%d_%H%M%S')}.jpg"
         cv2.imwrite(str(path), frame)
-        self._append_log(f"截图已保存：{path}", "INFO")
-        self.statusBar().showMessage(f"截图已保存：{path}", 8000)
+        self._append_log(tr("msg.snapshot_saved", path=path), "INFO")
+        self.statusBar().showMessage(tr("msg.snapshot_saved", path=path), 8000)
 
     def _append_log(self, text: str, level: str = "INFO"):
         self.statusBar().showMessage(text, 8000)
@@ -1827,6 +1930,7 @@ def main():
         QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
+    load_language()
     app.setStyleSheet(QSS)
     app.setApplicationName("YOLO26 Suite")
     window = MainWindow()

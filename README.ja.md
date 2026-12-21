@@ -19,6 +19,7 @@
 - リアルタイムログコンソール（Ultralytics の生ログを保持、警告は黄、エラーは赤）
 - GPU メモリ／使用率の監視、結果ディレクトリを開くボタン
 - ダークテーマ + ベクター SVG アイコン（外部画像アセット不要）
+- 多言語 UI：簡体字中国語 / English / 日本語 / 한국어 をヘッダーで切り替え（選択は保存されます）
 
 ![トレーニング実行中](docs/images/training-running.png)
 
@@ -116,6 +117,7 @@ python main.py --model weights/yolo26s.pt --conf 0.4 --device 0
 .
 ├── main.py                 # コマンドライン推論（カメラ / 動画 / RTSP）
 ├── train_gui.py            # YOLO26 Suite デスクトップワークベンチ（学習 + 検証）
+├── i18n.py                 # UI 翻訳（簡体字中国語 / English / 日本語 / 한국어）
 ├── weights/                # ローカルのモデル重み（コミット対象外）
 ├── runs/                   # 学習・検証の出力（コミット対象外）
 ├── ultralytics/            # 同梱の Ultralytics 8.4.251 ソース（YOLO26 対応）
