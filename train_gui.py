@@ -68,6 +68,9 @@ from i18n import (
 
 ROOT = Path(__file__).resolve().parent
 
+# 官方 YOLO26 检测权重：未下载的会以暗色列在模型下拉框中，点击即下载到 weights/
+WEIGHT_CATALOG = ("yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt")
+
 # RTSP 走 TCP 传输，减少丢包导致的花屏 / 断流
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
@@ -591,6 +594,31 @@ class TrainWorker(QThread):
             LOGGER.removeHandler(bridge)
 
 
+# ------------------------------------------------------------ 权重下载 ----
+class WeightDownloadWorker(QThread):
+    """把官方权重下载到本地 weights 目录，避免阻塞界面。"""
+
+    sig_done = pyqtSignal(str)
+    sig_failed = pyqtSignal(str)
+
+    def __init__(self, name: str, target_dir: Path, parent=None):
+        super().__init__(parent)
+        self.name = name
+        self.target_dir = target_dir
+
+    def run(self):
+        try:
+            from ultralytics.utils.downloads import attempt_download_asset
+
+            self.target_dir.mkdir(parents=True, exist_ok=True)
+            path = attempt_download_asset(str(self.target_dir / self.name), progress=False)
+            if not Path(path).is_file():
+                raise RuntimeError(f"{self.name} download produced no file")
+            self.sig_done.emit(str(path))
+        except Exception as exc:
+            self.sig_failed.emit(str(exc) or exc.__class__.__name__)
+
+
 # --------------------------------------------------------- GPU 信息查询 ----
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -673,6 +701,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1180, 740)
 
         self.worker = None
+        self._download_worker = None
         self.verify_window = None
         self.history = {
             "box_loss": [], "cls_loss": [], "dfl_loss": [],
@@ -778,7 +807,9 @@ class MainWindow(QMainWindow):
         body.addWidget(self.dataset_info)
 
         self.model_combo = QComboBox()
+        self._remote_models = {}
         self._fill_models()
+        self.model_combo.activated[int].connect(self._on_model_activated)
         browse_model = QPushButton()
         browse_model.setObjectName("IconOnly")
         browse_model.setIcon(svg_icon("file", MUTED, 17))
@@ -996,18 +1027,73 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------- 交互逻辑 ----
     def _fill_models(self):
+        """列出本地权重；官方目录中未下载的权重以暗色显示，点击即下载。"""
+        self.model_combo.blockSignals(True)
         self.model_combo.clear()
+        self._remote_models = {}
         weights = sorted((ROOT / "weights").glob("*.pt"))
         for path in weights:
             size_mb = path.stat().st_size / 1024 / 1024
             self.model_combo.addItem(f"{path.name}  ·  {size_mb:.0f} MB", str(path))
-        if not weights:
-            self.model_combo.addItem("yolo26n.pt", "yolo26n.pt")
+        local_names = {path.name for path in weights}
+        for name in WEIGHT_CATALOG:
+            if name in local_names:
+                continue
+            self.model_combo.addItem(tr("model.remote_item", name=name), "")
+            index = self.model_combo.count() - 1
+            self._remote_models[index] = name
+            self.model_combo.setItemData(index, QColor(DIM), Qt.ForegroundRole)
+            self.model_combo.setItemData(index, tr("model.remote_tip"), Qt.ToolTipRole)
         # 默认选中 yolo26n 检测权重，避免默认落在 pose / 自定义权重上
+        default_index = 0
         for idx in range(self.model_combo.count()):
-            if Path(str(self.model_combo.itemData(idx))).name == "yolo26n.pt":
+            data = self.model_combo.itemData(idx)
+            if data and Path(str(data)).name == "yolo26n.pt":
+                default_index = idx
+                break
+        self.model_combo.setCurrentIndex(default_index)
+        self.model_combo.blockSignals(False)
+
+    def _on_model_activated(self, index: int):
+        """下拉框点选未下载权重时，触发下载。"""
+        name = self._remote_models.get(index)
+        if name:
+            self._download_weight(name)
+
+    def _download_weight(self, name: str):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self.statusBar().showMessage(tr("model.downloading_wait", name=name), 5000)
+            return
+        for index, remote_name in self._remote_models.items():
+            if remote_name == name:
+                self.model_combo.setItemText(index, tr("model.downloading_item", name=name))
+                break
+        self._append_log(tr("log.download_start", name=name), "INFO")
+        self.statusBar().showMessage(tr("model.downloading_wait", name=name))
+        self._download_worker = WeightDownloadWorker(name, ROOT / "weights", self)
+        self._download_worker.sig_done.connect(self._on_download_done)
+        self._download_worker.sig_failed.connect(self._on_download_failed)
+        self._download_worker.start()
+
+    def _on_download_done(self, path: str):
+        self._append_log(tr("log.download_done", path=path), "INFO")
+        self.statusBar().showMessage(tr("log.download_done", path=path), 10000)
+        self._fill_models()
+        resolved = Path(path).resolve()
+        for idx in range(self.model_combo.count()):
+            data = self.model_combo.itemData(idx)
+            if data and Path(str(data)).resolve() == resolved:
                 self.model_combo.setCurrentIndex(idx)
                 break
+
+    def _on_download_failed(self, error: str):
+        self._fill_models()
+        message = tr("err.download_failed", error=error)
+        self._append_log(message, "ERROR")
+        self.statusBar().showMessage(message, 15000)
+        QMessageBox.warning(self, tr("err.download_failed_title"), message)
 
     def _pick_dataset(self):
         path, _ = QFileDialog.getOpenFileName(self, tr("dlg.dataset"), str(ROOT), tr("flt.dataset"))
@@ -1079,6 +1165,11 @@ class MainWindow(QMainWindow):
             return None
         model_path = self.model_combo.currentData()
         if not model_path:
+            index = self.model_combo.currentIndex()
+            if index in self._remote_models:
+                # 选中了尚未下载的权重：直接开始下载
+                self._download_weight(self._remote_models[index])
+                return None
             QMessageBox.warning(self, tr("msg.no_model_title"), tr("msg.no_train_model"))
             return None
         outdir = self.outdir_edit.text().strip() or str(ROOT / "runs" / "train")
@@ -1268,6 +1359,8 @@ class MainWindow(QMainWindow):
                 return
             self.worker.request_stop()
             self.worker.wait(8000)
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self._download_worker.wait(5000)
         if self.verify_window is not None:
             self.verify_window.close()
         event.accept()
