@@ -4,7 +4,7 @@
 
 基于 PyQt5 的 **YOLO26 / Ultralytics** 桌面工作台：把可视化训练、模型验证与实时推理集中在一个程序里，面向 Windows + NVIDIA GPU 与工业视频监控场景。
 
-![训练控制台](docs/images/training-console.png)
+![训练控制台](docs/images/training-console.zh-CN.png)
 
 ## 功能特性
 
@@ -22,7 +22,7 @@
 - 多语言界面：简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano，标题栏一键切换并自动记忆
 - 数据集向导：只需选择数据集根目录，自动识别 `images/train` + `images/val`（或 `train` + `valid`）结构和标签里的类别数量，一键生成 `data.yaml`
 
-![训练进行中](docs/images/training-running.png)
+![训练进行中](docs/images/training-running.zh-CN.png)
 
 ### 模型验证
 
@@ -33,7 +33,7 @@
 - 一键保存当前检测画面到 `runs/verify/`
 - 摄像头或网络流取帧失败时 2 秒自动重连
 
-![模型验证窗口](docs/images/verification.png)
+![模型验证窗口](docs/images/verification.zh-CN.png)
 
 ### 命令行推理
 
@@ -122,7 +122,7 @@ python main.py --model weights/yolo26s.pt --conf 0.4 --device 0
 ├── weights/                # 本地模型权重（不入库）
 ├── runs/                   # 训练与验证输出（不入库）
 ├── ultralytics/            # 内置 Ultralytics 8.4.251 源码（支持 YOLO26）
-└── docs/images/            # README 截图
+└── docs/images/            # README 截图（en / .zh-CN / .ja 各一套）
 ```
 
 ## 说明

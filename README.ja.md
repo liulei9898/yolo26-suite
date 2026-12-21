@@ -4,7 +4,7 @@
 
 **YOLO26 / Ultralytics** のための PyQt5 デスクトップワークベンチです。可視化トレーニング、モデル検証、リアルタイム推論を 1 つのアプリに統合し、Windows + NVIDIA GPU と産業向け映像監視のワークフローを想定しています。
 
-![トレーニングコンソール](docs/images/training-console.png)
+![トレーニングコンソール](docs/images/training-console.ja.png)
 
 ## 主な機能
 
@@ -22,7 +22,7 @@
 - 多言語 UI：簡体字中国語 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano をヘッダーで切り替え（選択は保存されます）
 - データセットウィザード：ルートを選ぶだけで `images/train` + `images/val`（または `train` + `valid`）構成とラベルからクラス数を自動判定し、`data.yaml` を生成します
 
-![トレーニング実行中](docs/images/training-running.png)
+![トレーニング実行中](docs/images/training-running.ja.png)
 
 ### モデル検証
 
@@ -33,7 +33,7 @@
 - 現在の注釈付きフレームを `runs/verify/` に保存
 - カメラ／ストリームのフレーム取得失敗時は 2 秒後に自動再接続
 
-![モデル検証ウィンドウ](docs/images/verification.png)
+![モデル検証ウィンドウ](docs/images/verification.ja.png)
 
 ### コマンドライン推論
 
@@ -122,7 +122,7 @@ python main.py --model weights/yolo26s.pt --conf 0.4 --device 0
 ├── weights/                # ローカルのモデル重み（コミット対象外）
 ├── runs/                   # 学習・検証の出力（コミット対象外）
 ├── ultralytics/            # 同梱の Ultralytics 8.4.251 ソース（YOLO26 対応）
-└── docs/images/            # README 用スクリーンショット
+└── docs/images/            # README 用スクリーンショット（en / .zh-CN / .ja）
 ```
 
 ## 補足

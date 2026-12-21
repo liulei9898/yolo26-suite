@@ -122,7 +122,7 @@ Hotkeys in the preview window: `q`/`ESC` quit, `s` snapshot, `p` pause / resume.
 ├── weights/                # local model weights (git-ignored)
 ├── runs/                   # training & verification outputs (git-ignored)
 ├── ultralytics/            # bundled Ultralytics 8.4.251 source (YOLO26 support)
-└── docs/images/            # README screenshots
+└── docs/images/            # README screenshots (en / .zh-CN / .ja)
 ```
 
 ## Notes
