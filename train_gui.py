@@ -23,11 +23,12 @@ import time
 import traceback
 from pathlib import Path
 
-from PyQt5.QtCore import QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtCore import QEvent, QRectF, Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import (
     QAbstractItemView,
+    QAction,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -41,6 +42,7 @@ from PyQt5.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -48,6 +50,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -264,6 +267,14 @@ QHeaderView::section {{
     border-bottom: 1px solid #1b2431; padding: 6px 8px; font-size: 11px;
 }}
 QTableCornerButton::section {{ background: #121822; border: none; }}
+
+QMenu {{
+    background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px;
+    padding: 6px; color: {TEXT}; font-size: 12px;
+}}
+QMenu::item {{ padding: 7px 16px; border-radius: 7px; }}
+QMenu::item:selected {{ background: #1e3a63; }}
+QMenu::separator {{ height: 1px; background: #1b2431; margin: 5px 8px; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: #2a3547; border-radius: 5px; min-height: 28px; }}
@@ -1011,6 +1022,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._apply_state("idle")
         on_language_change(self._retranslate)
+        self._init_tray()
 
         # 后台拉取官方权重列表，成功后刷新模型下拉框
         self._catalog_worker = WeightCatalogWorker(self)
@@ -1694,7 +1706,65 @@ class MainWindow(QMainWindow):
             tr("gpu.util", value=f"{info['util']:.0f}"),
         )
 
+    # ---------------------------------------------------------------- 托盘 ----
+    def _init_tray(self):
+        self._tray = None
+        self._tray_actions = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(svg_icon("logo", ACCENT, 64), self)
+        tray.setToolTip("YOLO26 Suite")
+        menu = QMenu()
+        show_action = menu.addAction(tr("tray.show_window"))
+        show_action.triggered.connect(self._restore_from_tray)
+        menu.addSeparator()
+        exit_action = menu.addAction(tr("tray.exit"))
+        exit_action.triggered.connect(self._quit_from_tray)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self._tray = tray
+        self._tray_actions = (show_action, exit_action)
+        on_language_change(self._retranslate_tray)
+
+    def _retranslate_tray(self):
+        if not self._tray_actions:
+            return
+        show_action, exit_action = self._tray_actions
+        show_action.setText(tr("tray.show_window"))
+        exit_action.setText(tr("tray.exit"))
+
+    def _on_tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self._restore_from_tray()
+
+    def _restore_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_from_tray(self):
+        # 先恢复窗口，让“训练中”确认框可见
+        self._restore_from_tray()
+        self.close()
+
+    def changeEvent(self, event):
+        if (event.type() == QEvent.WindowStateChange and self.isMinimized()
+                and self._tray is not None):
+            # 延迟到状态切换完成后再隐藏，避免被随后的显示流程覆盖
+            QTimer.singleShot(0, self._hide_to_tray)
+        super().changeEvent(event)
+
+    def _hide_to_tray(self):
+        if self.isHidden() or not self.isMinimized():
+            return
+        self.hide()
+        key = "tray.minimized_train" if self._state == "training" else "tray.minimized_idle"
+        self._tray.showMessage("YOLO26 Suite", tr(key), QSystemTrayIcon.Information, 4000)
+
     def closeEvent(self, event):
+        if self._tray is not None:
+            self._tray.hide()
         if self.worker is not None and self.worker.isRunning():
             answer = QMessageBox.question(
                 self, tr("msg.exit_title"), tr("msg.exit_body"),

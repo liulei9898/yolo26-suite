@@ -1633,6 +1633,64 @@ STRINGS_WIZARD = {
     },
 }
 
+# 托盘相关文案（9 种语言）
+STRINGS_TRAY = {
+    "zh": {
+        "tray.show_window": "显示主窗口",
+        "tray.exit": "退出程序",
+        "tray.minimized_idle": "已最小化到托盘，双击图标可恢复窗口",
+        "tray.minimized_train": "已最小化到托盘，训练继续在后台运行",
+    },
+    "en": {
+        "tray.show_window": "Show window",
+        "tray.exit": "Quit",
+        "tray.minimized_idle": "Minimized to tray — double-click the icon to restore",
+        "tray.minimized_train": "Minimized to tray — training keeps running in the background",
+    },
+    "ja": {
+        "tray.show_window": "メイン画面を表示",
+        "tray.exit": "終了",
+        "tray.minimized_idle": "トレイに最小化しました。アイコンのダブルクリックで復元できます",
+        "tray.minimized_train": "トレイに最小化しました。学習はバックグラウンドで継続します",
+    },
+    "ko": {
+        "tray.show_window": "메인 창 표시",
+        "tray.exit": "종료",
+        "tray.minimized_idle": "트레이로 최소화했습니다. 아이콘을 두 번 클릭하면 복원됩니다",
+        "tray.minimized_train": "트레이로 최소화했습니다. 학습은 백그라운드에서 계속됩니다",
+    },
+    "ru": {
+        "tray.show_window": "Показать окно",
+        "tray.exit": "Выход",
+        "tray.minimized_idle": "Свёрнуто в трей — двойной щелчок по значку вернёт окно",
+        "tray.minimized_train": "Свёрнуто в трей — обучение продолжается в фоне",
+    },
+    "es": {
+        "tray.show_window": "Mostrar ventana",
+        "tray.exit": "Salir",
+        "tray.minimized_idle": "Minimizado en la bandeja: doble clic en el icono para restaurar",
+        "tray.minimized_train": "Minimizado en la bandeja: el entrenamiento sigue en segundo plano",
+    },
+    "fr": {
+        "tray.show_window": "Afficher la fenêtre",
+        "tray.exit": "Quitter",
+        "tray.minimized_idle": "Réduit dans la zone de notification : double-cliquez sur l'icône pour restaurer",
+        "tray.minimized_train": "Réduit dans la zone de notification : l'entraînement continue en arrière-plan",
+    },
+    "de": {
+        "tray.show_window": "Fenster anzeigen",
+        "tray.exit": "Beenden",
+        "tray.minimized_idle": "In den Infobereich minimiert – Doppelklick auf das Symbol stellt das Fenster wieder her",
+        "tray.minimized_train": "In den Infobereich minimiert – das Training läuft im Hintergrund weiter",
+    },
+    "it": {
+        "tray.show_window": "Mostra finestra",
+        "tray.exit": "Esci",
+        "tray.minimized_idle": "Ridotto nell'area di notifica: doppio clic sull'icona per ripristinare",
+        "tray.minimized_train": "Ridotto nell'area di notifica: l'addestramento continua in background",
+    },
+}
+
 _current = DEFAULT_LANGUAGE
 _listeners = []
 _bindings = []
@@ -1647,7 +1705,7 @@ def _lookup(key: str) -> str:
     text = entry.get(_current)
     if text:
         return text
-    for table in (STRINGS_MORE, STRINGS_WIZARD):
+    for table in (STRINGS_MORE, STRINGS_WIZARD, STRINGS_TRAY):
         text = (table.get(_current) or {}).get(key)
         if text:
             return text
@@ -1672,7 +1730,7 @@ def is_translation_of(text: str, key: str) -> bool:
     if text in (STRINGS.get(key) or {}).values():
         return True
     return any(text == (table.get(code) or {}).get(key)
-               for table in (STRINGS_MORE, STRINGS_WIZARD) for code in table)
+               for table in (STRINGS_MORE, STRINGS_WIZARD, STRINGS_TRAY) for code in table)
 
 
 def _apply(widget, key, kind, prefix, fmt):
