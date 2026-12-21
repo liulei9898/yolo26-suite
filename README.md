@@ -19,8 +19,14 @@ A PyQt5 desktop workbench for **YOLO26 / Ultralytics**: visual training, model v
 - Real-time log console with the raw Ultralytics output (warnings in amber, errors in red)
 - GPU memory / utilization monitor, result directory shortcut
 - Dark, icon-driven UI with vector SVG icons — no extra image assets required
-- Multilingual UI: 简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano — switch in the header, the choice is remembered
+- Multilingual UI (9 languages): 简体中文 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano — switch in the header, the choice is remembered
 - Dataset wizard: pick the dataset root and it detects the `images/train` + `images/val` (or `train` + `valid`) layout and class count from your labels, then writes `data.yaml` for you
+
+### UI languages — 9 built in
+
+简体中文 · English · 日本語 · 한국어 · Русский · Español · Français · Deutsch · Italiano
+
+Switch any time from the header dropdown. The choice is stored in `%APPDATA%/YOLO26Suite/settings.json` and restored on the next launch; labels, buttons, dialogs, the dataset wizard, the tray menu and log messages all follow the selected language.
 
 ![Training running](docs/images/training-running.png)
 

@@ -19,8 +19,14 @@
 - リアルタイムログコンソール（Ultralytics の生ログを保持、警告は黄、エラーは赤）
 - GPU メモリ／使用率の監視、結果ディレクトリを開くボタン
 - ダークテーマ + ベクター SVG アイコン（外部画像アセット不要）
-- 多言語 UI：簡体字中国語 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano をヘッダーで切り替え（選択は保存されます）
+- 多言語 UI（9 言語）：簡体字中国語 / English / 日本語 / 한국어 / Русский / Español / Français / Deutsch / Italiano をヘッダーで切り替え（選択は保存されます）
 - データセットウィザード：ルートを選ぶだけで `images/train` + `images/val`（または `train` + `valid`）構成とラベルからクラス数を自動判定し、`data.yaml` を生成します
+
+### UI 言語 —— 9 言語を内蔵
+
+簡体字中国語 · English · 日本語 · 한국어 · Русский · Español · Français · Deutsch · Italiano
+
+ヘッダーのドロップダウンでいつでも切り替え可能。選択は `%APPDATA%/YOLO26Suite/settings.json` に保存され、次回起動時に復元されます。ラベル・ボタン・ダイアログ・データセットウィザード・トレイメニュー・ログ表示まですべて選択した言語に切り替わります。
 
 ![トレーニング実行中](docs/images/training-running.ja.png)
 
