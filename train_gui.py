@@ -548,6 +548,29 @@ class TrainWorker(QThread):
             trainer.stop = True
             # 停止时不再生成图表，缩短收尾时间
             trainer.args.plots = False
+            if self.cfg.get("skip_final_val"):
+                self._skip_final_validation(trainer)
+        except Exception:
+            pass
+
+    def _skip_final_validation(self, trainer):
+        """跳过停止后的验证：直接复用上一轮的指标，省掉整轮验证耗时。"""
+        cached_metrics = dict(trainer.metrics or {})
+        cached_fitness = trainer.fitness
+
+        def fast_validate(*_args, **_kwargs):
+            return dict(cached_metrics), cached_fitness
+
+        try:
+            trainer.validate = fast_validate
+            # final_eval 里是直接调用 validator 对象，需要把 __call__ 换掉才能一并跳过
+            base = type(trainer.validator)
+
+            class _SkippedValidator(base):
+                def __call__(self, *args, **kwargs):
+                    return dict(cached_metrics)
+
+            trainer.validator.__class__ = _SkippedValidator
         except Exception:
             pass
 
@@ -1254,7 +1277,11 @@ class MainWindow(QMainWindow):
         self.plots_check.setChecked(True)
         self.resume_check = QCheckBox()
         bind(self.resume_check, "chk.resume")
-        for idx, box in enumerate((self.cache_check, self.amp_check, self.plots_check, self.resume_check)):
+        self.skip_val_check = QCheckBox()
+        bind(self.skip_val_check, "chk.skip_final_val")
+        bind(self.skip_val_check, "tip.skip_final_val", "tooltip")
+        for idx, box in enumerate((self.cache_check, self.amp_check, self.plots_check,
+                                   self.resume_check, self.skip_val_check)):
             checks.addWidget(box, idx // 2, idx % 2)
         body.addLayout(checks)
         layout.addWidget(card)
@@ -1571,6 +1598,7 @@ class MainWindow(QMainWindow):
             "amp": self.amp_check.isChecked(),
             "plots": self.plots_check.isChecked(),
             "resume": self.resume_check.isChecked(),
+            "skip_final_val": self.skip_val_check.isChecked(),
         }
 
     def _restore_train_state(self):
@@ -1616,6 +1644,7 @@ class MainWindow(QMainWindow):
         for key, box in (
             ("cache", self.cache_check), ("amp", self.amp_check),
             ("plots", self.plots_check), ("resume", self.resume_check),
+            ("skip_final_val", self.skip_val_check),
         ):
             if isinstance(state.get(key), bool):
                 box.setChecked(state[key])
@@ -1662,7 +1691,7 @@ class MainWindow(QMainWindow):
         }
         if self.resume_check.isChecked():
             args["resume"] = True
-        return {"model": model_path, "args": args}
+        return {"model": model_path, "args": args, "skip_final_val": self.skip_val_check.isChecked()}
 
     def _start_training(self):
         if self.worker is not None and self.worker.isRunning():
@@ -1699,7 +1728,10 @@ class MainWindow(QMainWindow):
             return
         self.worker.request_stop()
         self._append_log(tr("log.stop_requested"), "WARNING")
-        self._append_log(tr("log.stop_pending"), "WARNING")
+        self._append_log(
+            tr("log.stop_pending_skip") if self.skip_val_check.isChecked() else tr("log.stop_pending"),
+            "WARNING",
+        )
         self.statusBar().showMessage(tr("msg.stopping"))
         self._apply_state("stopping")
 
