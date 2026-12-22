@@ -539,7 +539,17 @@ class TrainWorker(QThread):
         self._epoch_no = 0
 
     def request_stop(self):
+        """立即置位 trainer.stop：当前批次结束就会跳出，而不是等整轮跑完。"""
         self._stop = True
+        trainer = self._trainer
+        if trainer is None:
+            return
+        try:
+            trainer.stop = True
+            # 停止时不再生成图表，缩短收尾时间
+            trainer.args.plots = False
+        except Exception:
+            pass
 
     # ---- 回调：ultralytics 会在训练各阶段调用 ----
     def _on_train_start(self, trainer):
@@ -572,6 +582,11 @@ class TrainWorker(QThread):
             total = batches_per_epoch * int(trainer.epochs)
             if self._batches % 5 == 0 or self._batches >= total:
                 self.sig_progress.emit(min(self._batches, total), total)
+
+    def _on_val_start(self, validator=None):
+        # 停止后 ultralytics 仍会跑一次验证以保存指标，这里给出可见提示，避免看起来像卡死
+        if self._stop:
+            self.sig_log.emit(tr("log.val_running"), "INFO")
 
     def _on_fit_epoch_end(self, trainer):
         self._trainer = trainer
@@ -611,6 +626,7 @@ class TrainWorker(QThread):
             model.add_callback("on_train_epoch_start", self._on_train_epoch_start)
             model.add_callback("on_train_batch_end", self._on_train_batch_end)
             model.add_callback("on_fit_epoch_end", self._on_fit_epoch_end)
+            model.add_callback("on_val_start", self._on_val_start)
             model.train(**self.cfg["args"])
 
             trainer = self._trainer
@@ -1024,6 +1040,7 @@ class MainWindow(QMainWindow):
         self.total_epochs = 0
         self.last_epoch_done = 0
         self._state = "idle"
+        self._close_when_finished = False
 
         self._build_ui()
         self._restore_train_state()
@@ -1682,7 +1699,9 @@ class MainWindow(QMainWindow):
             return
         self.worker.request_stop()
         self._append_log(tr("log.stop_requested"), "WARNING")
+        self._append_log(tr("log.stop_pending"), "WARNING")
         self.statusBar().showMessage(tr("msg.stopping"))
+        self._apply_state("stopping")
 
     def _on_started(self, payload: dict):
         self.total_epochs = payload.get("epochs", 0)
@@ -1745,31 +1764,38 @@ class MainWindow(QMainWindow):
             self._append_log(tr("log.best_weight", path=payload["best"]), "INFO")
         message = tr("msg.train_done") if finished_all else tr("msg.verify_stopped")
         self.statusBar().showMessage(tr("msg.done_with_dir", message=message, path=self.last_save_dir), 15000)
+        if self._close_when_finished:
+            self._close_when_finished = False
+            QTimer.singleShot(0, self.close)
 
     def _on_failed(self, message: str):
         self._apply_state("error")
         for line in message.splitlines():
             self._append_log(line, "ERROR")
         self.statusBar().showMessage(tr("msg.train_failed"), 15000)
+        if self._close_when_finished:
+            self._close_when_finished = False
+            QTimer.singleShot(0, self.close)
 
     def _apply_state(self, state: str):
         self._state = state
         styles = {
             "idle": (tr("status.ready"), f"color:{MUTED}; background:#161d29;"),
             "running": (tr("status.training"), f"color:{CYAN}; background:#0e2b33;"),
+            "stopping": (tr("status.stopping"), f"color:{WARN}; background:#2f2410;"),
             "done": (tr("status.done"), f"color:{OK}; background:#0f2b1b;"),
             "error": (tr("status.error"), f"color:{DANGER}; background:#2c1418;"),
         }
         text, style = styles.get(state, styles["idle"])
         self.status_pill.setText(text)
         self.status_pill.setStyleSheet(style)
-        running = state == "running"
-        self.start_btn.setEnabled(not running)
-        self.stop_btn.setEnabled(running)
+        busy = state in ("running", "stopping")
+        self.start_btn.setEnabled(not busy)
+        self.stop_btn.setEnabled(state == "running")
         for widget in (self.dataset_edit, self.model_combo, self.outdir_edit, self.epochs_spin,
                        self.imgsz_combo, self.batch_spin, self.device_combo, self.workers_spin,
                        self.optimizer_combo, self.lr0_spin, self.patience_spin):
-            widget.setEnabled(not running)
+            widget.setEnabled(not busy)
 
     def _append_log(self, text: str, level: str = "INFO"):
         color = {"WARNING": WARN, "ERROR": DANGER}.get(level, "#c8d4e6")
@@ -1853,19 +1879,22 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         save_setting("train_state", self._collect_train_state())
         if self.worker is not None and self.worker.isRunning():
-            answer = QMessageBox.question(
-                self, tr("msg.exit_title"), tr("msg.exit_body"),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-            )
-            if answer != QMessageBox.Yes:
-                event.ignore()
-                return
-            self.worker.request_stop()
-            if not self.worker.wait(8000):
-                # 停止要等当前 epoch 收尾，没结束就不关，避免线程被销毁
-                self.statusBar().showMessage(tr("warn.closing_wait"), 8000)
-                event.ignore()
-                return
+            if self._state != "stopping":
+                answer = QMessageBox.question(
+                    self, tr("msg.exit_title"), tr("msg.exit_body"),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                )
+                if answer != QMessageBox.Yes:
+                    event.ignore()
+                    return
+                self.worker.request_stop()
+                self._append_log(tr("log.stop_requested"), "WARNING")
+                self._apply_state("stopping")
+            # 收尾要等当前批次 + 最后一次验证，不能在 UI 线程里干等，训练线程结束后自动关窗
+            self._close_when_finished = True
+            self.statusBar().showMessage(tr("warn.closing_wait"), 8000)
+            event.ignore()
+            return
         if self._download_worker is not None and self._download_worker.isRunning():
             if not self._download_worker.wait(5000):
                 self.statusBar().showMessage(tr("warn.closing_wait"), 8000)
