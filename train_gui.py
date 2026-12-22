@@ -65,7 +65,9 @@ from i18n import (
     current_language,
     is_translation_of,
     load_language,
+    load_setting,
     on_language_change,
+    save_setting,
     set_language,
     tr,
 )
@@ -1024,6 +1026,7 @@ class MainWindow(QMainWindow):
         self._state = "idle"
 
         self._build_ui()
+        self._restore_train_state()
         self._apply_state("idle")
         on_language_change(self._retranslate)
         self._init_tray()
@@ -1529,6 +1532,77 @@ class MainWindow(QMainWindow):
 
     last_save_dir = ""
 
+    # ------------------------------------------------ 训练参数记忆 ----
+    def _collect_train_state(self) -> dict:
+        """收集当前界面上的训练配置，用于下次启动回填。"""
+        index = self.model_combo.currentIndex()
+        data = str(self.model_combo.itemData(index) or "")
+        model = self._remote_models.get(index) or (Path(data).name if data else "")
+        return {
+            "dataset": self.dataset_edit.text().strip(),
+            "model": model,
+            "outdir": self.outdir_edit.text().strip(),
+            "epochs": self.epochs_spin.value(),
+            "imgsz": self.imgsz_combo.currentText(),
+            "batch": self.batch_spin.value(),
+            "device": str(self.device_combo.currentData() or ""),
+            "workers": self.workers_spin.value(),
+            "optimizer": self.optimizer_combo.currentText(),
+            "lr0": self.lr0_spin.value(),
+            "patience": self.patience_spin.value(),
+            "cache": self.cache_check.isChecked(),
+            "amp": self.amp_check.isChecked(),
+            "plots": self.plots_check.isChecked(),
+            "resume": self.resume_check.isChecked(),
+        }
+
+    def _restore_train_state(self):
+        """回填上次的训练配置；数据集文件已不存在时忽略该字段。"""
+        state = load_setting("train_state")
+        if not isinstance(state, dict):
+            return
+        dataset = str(state.get("dataset") or "")
+        if dataset and Path(dataset).is_file():
+            self.dataset_edit.setText(dataset)
+            self._refresh_dataset_info()
+        outdir = str(state.get("outdir") or "")
+        if outdir:
+            self.outdir_edit.setText(outdir)
+        model = str(state.get("model") or "")
+        if model:
+            for idx in range(self.model_combo.count()):
+                data = self.model_combo.itemData(idx)
+                if self._remote_models.get(idx) == model or (data and Path(str(data)).name == model):
+                    self.model_combo.setCurrentIndex(idx)
+                    break
+        for key, spin in (
+            ("epochs", self.epochs_spin), ("batch", self.batch_spin),
+            ("workers", self.workers_spin), ("patience", self.patience_spin),
+        ):
+            value = state.get(key)
+            if isinstance(value, int):
+                spin.setValue(max(spin.minimum(), min(spin.maximum(), value)))
+        imgsz = str(state.get("imgsz") or "")
+        if imgsz:
+            self.imgsz_combo.setCurrentText(imgsz)
+        device = str(state.get("device") or "")
+        if device:
+            idx = self.device_combo.findData(device)
+            if idx >= 0:
+                self.device_combo.setCurrentIndex(idx)
+        optimizer = str(state.get("optimizer") or "")
+        if optimizer:
+            self.optimizer_combo.setCurrentText(optimizer)
+        lr0 = state.get("lr0")
+        if isinstance(lr0, (int, float)):
+            self.lr0_spin.setValue(float(lr0))
+        for key, box in (
+            ("cache", self.cache_check), ("amp", self.amp_check),
+            ("plots", self.plots_check), ("resume", self.resume_check),
+        ):
+            if isinstance(state.get(key), bool):
+                box.setChecked(state[key])
+
     def _collect_args(self):
         dataset = self.dataset_edit.text().strip()
         if not dataset or not Path(dataset).is_file():
@@ -1579,6 +1653,7 @@ class MainWindow(QMainWindow):
         cfg = self._collect_args()
         if cfg is None:
             return
+        save_setting("train_state", self._collect_train_state())
 
         self.history = {key: [] for key in self.history}
         self.loss_chart.clear()
@@ -1776,6 +1851,7 @@ class MainWindow(QMainWindow):
         self._tray.showMessage("YOLO26 Suite", tr(key), QSystemTrayIcon.Information, 4000)
 
     def closeEvent(self, event):
+        save_setting("train_state", self._collect_train_state())
         if self.worker is not None and self.worker.isRunning():
             answer = QMessageBox.question(
                 self, tr("msg.exit_title"), tr("msg.exit_body"),

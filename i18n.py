@@ -1807,7 +1807,17 @@ def load_language() -> str:
     return _current
 
 
-def save_language(code: str):
+def load_setting(key: str, default=None):
+    """读取 settings.json 里的单个配置项（失败返回默认值）。"""
+    try:
+        data = json.loads(settings_path().read_text(encoding="utf-8")) or {}
+        return data.get(key, default)
+    except Exception:
+        return default
+
+
+def save_setting(key: str, value):
+    """写入 settings.json 里的单个配置项，保留其它键。"""
     try:
         path = settings_path()
         data = {}
@@ -1816,11 +1826,15 @@ def save_language(code: str):
                 data = json.loads(path.read_text(encoding="utf-8")) or {}
             except Exception:
                 data = {}
-        data["language"] = code
+        data[key] = value
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
+
+
+def save_language(code: str):
+    save_setting("language", code)
 
 
 def set_language(code: str):
